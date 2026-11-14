@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -14,10 +15,52 @@ final projectRepositoryProvider = Provider<ProjectRepository?>((ref) {
   return const ProjectRepository();
 });
 
-String? _currentUserId() {
-  if (!SupabaseConfig.enabled) return null;
-  return SupabaseConfig.client.auth.currentUser?.id;
-}
+/// Phase 8 — derived lookup: the list is watched once here (memoized until
+/// it changes) and the detail screen subscribes to exactly its row instead
+/// of scanning the whole list on every build.
+final projectByIdProvider =
+    Provider.autoDispose.family<AppProject?, String>((ref, id) {
+  for (final p in ref.watch(projectsProvider).items) {
+    if (p.id == id) return p;
+  }
+  return null;
+});
+
+/// Authoritative in-cycle usage for the profile meter — counted on the
+/// server, never derived from the (paginated) list on screen: a `scale`-plan
+/// user can hold 100 builds in one month, more than a page shows. On store
+/// failure it degrades to the count of whatever pages are already loaded
+/// (the DB quota trigger remains the real enforcement either way).
+final cycleUsageProvider = FutureProvider.autoDispose<int>((ref) async {
+  final session = ref.watch(authProvider);
+  if (session == null) return 0;
+  final now = DateTime.now();
+  final periodStart = DateTime(now.year, now.month);
+  final repo = ref.watch(projectRepositoryProvider);
+  if (repo == null) {
+    // Simulation mode: the local list is the whole truth (nothing paginates).
+    return ref
+        .watch(projectsProvider)
+        .items
+        .where(
+          (p) => !p.refused && p.createdAt.isAfter(periodStart),
+        )
+        .length;
+  }
+  try {
+    return await repo
+        .countProjectsThisCycle(periodStart)
+        .timeout(const Duration(seconds: 4));
+  } catch (_) {
+    return ref
+        .watch(projectsProvider)
+        .items
+        .where(
+          (p) => !p.refused && p.createdAt.isAfter(periodStart),
+        )
+        .length;
+  }
+});
 
 /// Real pipeline when the backend is configured: project rows live in
 /// Supabase, the factory worker drives their status, and a 12 s poll merges
@@ -26,12 +69,20 @@ String? _currentUserId() {
 ///
 /// Backend-less mode keeps the Phase-1 timer simulation so the unlock flow
 /// still demos end-to-end without any server.
-class ProjectsState extends Notifier<List<AppProject>> {
+class ProjectsState extends Notifier<PagedList<AppProject>> {
   final Map<String, int> _runs = <String, int>{};
   int _seq = 0;
   String? _bootstrappedFor;
   bool _disposed = false;
   Timer? _poll;
+  AppLifecycleListener? _lifecycle;
+
+  // Phase 8 — pagination ledger. The visible list is always derived from
+  // [_server] (+ optimistic local rows), so page refreshes merge instead of
+  // clobbering earlier pages.
+  final Map<String, AppProject> _server = <String, AppProject>{};
+  bool _loadingMore = false;
+  bool _allLoaded = false;
 
   // Phase 7 — delete tombstones: a failed server delete used to let the 12 s
   // poll resurrect the row mid-session. Tombstoned ids stay hidden for the
@@ -45,67 +96,200 @@ class ProjectsState extends Notifier<List<AppProject>> {
     Duration(seconds: 7), // building -> ready
   ];
 
+  static const Duration _pollInterval = Duration(seconds: 12);
+
+  /// Rows per server page. Comfortably above the free plan's monthly cap;
+  /// longer feeds grow through the load-more cell instead of memory.
+  static const int pageSize = 40;
+
   @override
-  List<AppProject> build() {
+  PagedList<AppProject> build() {
     // Phase 7 — re-key on auth changes: sign-out clears the list, sign-in
     // loads the new account's projects. AuthSession compares by user id, so
     // token refreshes do NOT rebuild (no churn, no cross-account leakage).
+    // (Riverpod recreates the notifier instance on every rebuild, so all
+    // instance fields — caches, timers, flags — start clean per session.)
     final session = ref.watch(authProvider);
     final userId = session?.id;
     ref.onDispose(() {
-      _poll?.cancel();
       _disposed = true;
+      _poll?.cancel();
+      _poll = null;
+      _disposeLifecycleListener();
     });
     if (_bootstrappedFor != userId) {
       _bootstrappedFor = userId;
       _tombstones.clear();
+      _server.clear();
+      _allLoaded = false;
+      _loadingMore = false;
       _poll?.cancel();
       _poll = null;
+      _disposeLifecycleListener();
       if (userId != null) {
-        unawaited(_loadFromStore());
+        unawaited(_loadPage1());
         _startPolling();
       }
     }
-    return const [];
+    return const PagedList<AppProject>([]);
   }
 
   // --- real pipeline -----------------------------------------------------
 
   bool get _isReal => ref.read(projectRepositoryProvider) != null;
 
+  /// Phase 8 — lifecycle-aware polling: the 12 s timer only acts while the
+  /// app is foregrounded, and returning to the foreground refreshes on the
+  /// spot instead of waiting for the next tick. Background ticks are skipped
+  /// (not canceled) so an in-flight window recovers with zero re-arming.
   void _startPolling() {
     if (!_isReal) return;
-    _poll = Timer.periodic(const Duration(seconds: 12), (_) {
-      unawaited(_loadFromStore(keepLocalExtras: true));
-    });
+    _poll?.cancel();
+    _poll = Timer.periodic(_pollInterval, (_) => _pollTick());
+    _disposeLifecycleListener();
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (_disposed || _loadingMore) return;
+        unawaited(_loadPage1());
+      },
+    );
   }
 
-  Future<void> _loadFromStore({bool keepLocalExtras = false}) async {
+  void _disposeLifecycleListener() {
+    final listener = _lifecycle;
+    _lifecycle = null;
+    if (listener != null) {
+      try {
+        listener.dispose();
+      } catch (_) {
+        // Already torn down (e.g. rebuild ordering) — nothing to do.
+      }
+    }
+  }
+
+  void _pollTick() {
+    if (_disposed || _loadingMore) return;
+    if (!_pollAllowedNow) return;
+    unawaited(_loadPage1());
+  }
+
+  /// Test seam: one poll tick on demand (the real cadence is the 12 s timer).
+  void debugPollTick() => _pollTick();
+
+  /// Null lifecycle state means no window (tests, console): treat as
+  /// foreground so providers stay testable and desktop keeps polling.
+  static bool get _pollAllowedNow {
+    try {
+      final state = WidgetsBinding.instance.lifecycleState;
+      return state == null || state == AppLifecycleState.resumed;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<void> _loadPage1() async {
     final repo = ref.read(projectRepositoryProvider);
-    final uid = _currentUserId();
+    final uid = ref.read(authProvider)?.id;
     if (repo == null || uid == null) return;
     try {
-      final rows = await repo.listProjects(uid).timeout(
-        const Duration(seconds: 6),
-      );
-      if (_disposed) return; // Phase 7 — disposed mid-fetch
-      final fresh = [
-        for (final row in rows)
-          if (!_tombstones.contains(row.id)) _fromRow(row),
-      ];
-      if (!keepLocalExtras) {
-        state = fresh;
-      } else {
-        final serverIds = {for (final p in fresh) p.id};
-        final extras = [
-          for (final p in state)
-            if (!serverIds.contains(p.id) && !_tombstones.contains(p.id)) p,
-        ];
-        state = [...extras, ...fresh];
-      }
+      final rows = await repo
+          .listProjects(uid, limit: pageSize)
+          .timeout(const Duration(seconds: 6));
+      if (_disposed || _bootstrappedFor != uid) return;
+      _absorbRows(rows);
+      // A full page hints at more; once a later page came back short, that
+      // verdict stays (new rows arrive above the oldest loaded row, never
+      // below it, so the tail verdict cannot go stale).
+      _refreshList(hasMore: _allLoaded ? false : rows.length == pageSize);
     } catch (_) {
       // Offline or store unavailable — keep the current in-memory list.
     }
+  }
+
+  /// Fetches the next page when the list is long enough to paginate.
+  /// Returns `true` when no retry would help (page landed, or there was
+  /// simply nothing to do) and `false` on failure — the load-more cell uses
+  /// that to flip into a tappable retry.
+  Future<bool> loadMore() async {
+    if (state.loadingMore || !state.hasMore) return true;
+    final repo = ref.read(projectRepositoryProvider);
+    final uid = ref.read(authProvider)?.id;
+    if (repo == null || uid == null) return true;
+    final oldest = _oldestServerRow();
+    if (oldest == null) return true;
+
+    _loadingMore = true;
+    state = state.copyWith(loadingMore: true);
+    try {
+      final rows = await repo
+          .listProjects(
+            uid,
+            limit: pageSize,
+            olderThan: PageCursor(
+              atUtcIso: oldest.createdAt.toUtc().toIso8601String(),
+              lastId: oldest.id,
+            ),
+          )
+          .timeout(const Duration(seconds: 6));
+      if (_disposed || _bootstrappedFor != uid) {
+        _loadingMore = false;
+        return true;
+      }
+      _absorbRows(rows);
+      _allLoaded = rows.length < pageSize;
+      _refreshList(hasMore: !_allLoaded);
+    } catch (_) {
+      _loadingMore = false;
+      if (!_disposed) state = state.copyWith(loadingMore: false);
+      return false;
+    }
+    _loadingMore = false;
+    if (!_disposed) state = state.copyWith(loadingMore: false);
+    return true;
+  }
+
+  void _absorbRows(List<ProjectRow> rows) {
+    for (final row in rows) {
+      _server[row.id] = _fromRow(row);
+    }
+  }
+
+  /// Rebuilds the visible list from the server cache plus optimistic rows.
+  /// Extras (created locally, not yet echoed by the server) ride on top of
+  /// the newest-first ordering they already have by construction.
+  void _refreshList({bool? hasMore}) {
+    final visible = <AppProject>[
+      for (final p in state.items)
+        if (!_server.containsKey(p.id) && !_tombstones.contains(p.id)) p,
+      for (final p in _server.values)
+        if (!_tombstones.contains(p.id)) p,
+    ]..sort((a, b) {
+        final byDate = b.createdAt.compareTo(a.createdAt);
+        if (byDate != 0) return byDate;
+        return b.id.compareTo(a.id); // same tie-break as the server query
+      });
+    state = PagedList<AppProject>(
+      visible,
+      hasMore: hasMore ?? state.hasMore,
+      loadingMore: state.loadingMore,
+    );
+  }
+
+  /// The last row of everything loaded so far — the keyset page boundary.
+  /// Mirrors the server's `order(created_at desc, id desc)`.
+  AppProject? _oldestServerRow() {
+    AppProject? oldest;
+    for (final p in _server.values) {
+      if (oldest == null) {
+        oldest = p;
+        continue;
+      }
+      final byDate = p.createdAt.compareTo(oldest.createdAt);
+      if (byDate < 0 || (byDate == 0 && p.id.compareTo(oldest.id) < 0)) {
+        oldest = p;
+      }
+    }
+    return oldest;
   }
 
   AppProject _fromRow(ProjectRow row) {
@@ -179,9 +363,12 @@ class ProjectsState extends Notifier<List<AppProject>> {
 
   void _applyError(String id, String message) {
     if (!_isReal) return;
-    state = [
-      for (final p in state) p.id == id ? p.copyWith(error: message) : p,
-    ];
+    state = state.copyWith(
+      items: [
+        for (final p in state.items)
+          p.id == id ? p.copyWith(error: message) : p,
+      ],
+    );
   }
 
   // --- shared entry points -------------------------------------------------
@@ -201,10 +388,15 @@ class ProjectsState extends Notifier<List<AppProject>> {
       prompt: prompt,
       createdAt: now,
     )..stageStarted[BuildStage.generating] = now;
-    state = [project, ...state];
+    // Optimistic row: rides as an "extra" until the first server echo
+    // absorbs it (and dedupes this copy away).
+    state = state.copyWith(
+      items: [project, ...state.items],
+      loadingMore: false,
+    );
 
     final repo = ref.read(projectRepositoryProvider);
-    final uid = _currentUserId();
+    final uid = ref.read(authProvider)?.id;
     if (repo != null && uid != null) {
       unawaited(_persistAndDispatch(project, repo, uid));
     } else {
@@ -251,28 +443,32 @@ class ProjectsState extends Notifier<List<AppProject>> {
   }
 
   void _markFailed(String id) {
-    state = [
-      for (final p in state) p.id == id ? p.copyWith(failed: true) : p,
-    ];
+    state = state.copyWith(
+      items: [
+        for (final p in state.items) p.id == id ? p.copyWith(failed: true) : p,
+      ],
+    );
   }
 
   void retry(String id) {
     final current = _byId(id);
     if (current == null || !current.failed) return;
     final now = DateTime.now();
-    state = [
-      for (final p in state)
-        p.id == id
-            ? p.copyWith(
-                stage: BuildStage.generating,
-                failed: false,
-                stageStarted: {BuildStage.generating: now},
-                stageFinished: {},
-              )
-            : p,
-    ];
+    state = state.copyWith(
+      items: [
+        for (final p in state.items)
+          p.id == id
+              ? p.copyWith(
+                  stage: BuildStage.generating,
+                  failed: false,
+                  stageStarted: {BuildStage.generating: now},
+                  stageFinished: {},
+                )
+              : p,
+      ],
+    );
     final repo = ref.read(projectRepositoryProvider);
-    final uid = _currentUserId();
+    final uid = ref.read(authProvider)?.id;
     if (repo != null && uid != null) {
       unawaited(_retryDispatch(id, repo, uid));
     } else {
@@ -328,7 +524,9 @@ class ProjectsState extends Notifier<List<AppProject>> {
     final updated =
         current.copyWith(failed: true)
           ..stageFinished[current.stage] = DateTime.now();
-    state = [for (final p in state) p.id == id ? updated : p];
+    state = state.copyWith(
+      items: [for (final p in state.items) p.id == id ? updated : p],
+    );
     HapticFeedback.mediumImpact();
   }
 
@@ -337,7 +535,10 @@ class ProjectsState extends Notifier<List<AppProject>> {
     // Phase 7 — tombstone BEFORE the server delete: if the delete fails, the
     // 12 s poll must not resurrect the row mid-session.
     _tombstones.add(id);
-    state = [...state]..removeWhere((p) => p.id == id);
+    _server.remove(id); // Phase 8 — also excised from the server cache
+    state = state.copyWith(
+      items: [...state.items]..removeWhere((p) => p.id == id),
+    );
     final repo = ref.read(projectRepositoryProvider);
     if (repo != null) {
       unawaited(
@@ -355,7 +556,7 @@ class ProjectsState extends Notifier<List<AppProject>> {
   }
 
   AppProject? _byId(String id) {
-    for (final p in state) {
+    for (final p in state.items) {
       if (p.id == id) return p;
     }
     return null;
@@ -381,7 +582,9 @@ class ProjectsState extends Notifier<List<AppProject>> {
         if (nextStage != BuildStage.ready) {
           current.stageStarted[nextStage] = now;
         }
-        state = [for (final p in state) p.id == id ? current : p];
+        state = state.copyWith(
+          items: [for (final p in state.items) p.id == id ? current : p],
+        );
 
         if (nextStage != BuildStage.ready) {
           _scheduleNext(id, index + 1);
@@ -393,6 +596,7 @@ class ProjectsState extends Notifier<List<AppProject>> {
   }
 }
 
-final projectsProvider = NotifierProvider<ProjectsState, List<AppProject>>(
+final projectsProvider =
+    NotifierProvider<ProjectsState, PagedList<AppProject>>(
   ProjectsState.new,
 );

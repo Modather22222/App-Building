@@ -1,3 +1,51 @@
+/// A fetched list page plus its paging ledger.
+///
+/// List providers carry this instead of a bare list so screens can render a
+/// load-more affordance without extra plumbing and so "everything is loaded"
+/// is explicit state (`hasMore` false), never guessed from an empty delta.
+/// No custom `==`: list writes keep Riverpod's identity-based notify, which
+/// is what today's in-place mutation flows rely on.
+class PagedList<T> {
+  const PagedList(
+    this.items, {
+    this.hasMore = false,
+    this.loadingMore = false,
+  });
+
+  final List<T> items;
+
+  /// Another page can exist on the server.
+  final bool hasMore;
+
+  /// A page is being fetched right now (drives the cell's spinner).
+  final bool loadingMore;
+
+  PagedList<T> copyWith({
+    List<T>? items,
+    bool? hasMore,
+    bool? loadingMore,
+  }) =>
+      PagedList<T>(
+        items ?? this.items,
+        hasMore: hasMore ?? this.hasMore,
+        loadingMore: loadingMore ?? this.loadingMore,
+      );
+}
+
+/// Keyset cursor for server-side pagination: rows STRICTLY OLDER than the
+/// (created_at, id) boundary pair.
+///
+/// Keyset, not offset: a row inserted (or deleted) while paging can neither
+/// duplicate nor skip a page. The pair matches the query's
+/// `order(created_at desc, id desc)` exactly, so ties are resolved the same
+/// way on both sides (ids are ASCII, hence byte- and collation-comparable).
+class PageCursor {
+  const PageCursor({required this.atUtcIso, required this.lastId});
+
+  final String atUtcIso; // created_at boundary, UTC ISO 8601
+  final String lastId;   // id boundary for created_at ties
+}
+
 enum ChatRole { user, assistant }
 
 class AuthSession {

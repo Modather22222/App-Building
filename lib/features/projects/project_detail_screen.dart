@@ -17,7 +17,9 @@ class ProjectDetailScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final project = _projectOf(ref);
+    // Phase 8 — derived lookup: the detail screen subscribes to exactly its
+    // row instead of scanning the whole list on every rebuild.
+    final project = ref.watch(projectByIdProvider(projectId));
     if (project == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Build details')),
@@ -48,13 +50,6 @@ class ProjectDetailScreen extends ConsumerWidget {
         ],
       ),
     );
-  }
-
-  AppProject? _projectOf(WidgetRef ref) {
-    for (final p in ref.watch(projectsProvider)) {
-      if (p.id == projectId) return p;
-    }
-    return null;
   }
 }
 

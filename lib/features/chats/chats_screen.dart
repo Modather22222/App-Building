@@ -13,7 +13,9 @@ class ChatsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final chats = ref.watch(chatsProvider);
+    final page = ref.watch(chatsProvider);
+    final chats = page.items;
+    final showMoreCell = page.hasMore || page.loadingMore;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Chats')),
@@ -36,10 +38,25 @@ class ChatsScreen extends ConsumerWidget {
                     AppTokens.gutter,
                     110 + safeBottom,
                   ),
-                  itemCount: chats.length,
+                  itemCount: chats.length + (showMoreCell ? 1 : 0),
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (context, index) =>
-                      _ChatRow(thread: chats[index]),
+                  itemBuilder: (context, index) {
+                    // Phase 8 — tail cell chains the next page (keyed by the
+                    // loaded count, so every landed page re-arms it).
+                    if (index == chats.length) {
+                      return _LoadMoreCell(
+                        key: ValueKey('chat-more-${chats.length}'),
+                        loading: page.loadingMore,
+                        onLoad: () =>
+                            ref.read(chatsProvider.notifier).loadMore(),
+                      );
+                    }
+                    final thread = chats[index];
+                    return _ChatRow(
+                      key: ValueKey('chat-${thread.id}'),
+                      thread: thread,
+                    );
+                  },
                 );
               },
             ),
@@ -54,7 +71,7 @@ class ChatsScreen extends ConsumerWidget {
 }
 
 class _ChatRow extends StatelessWidget {
-  const _ChatRow({required this.thread});
+  const _ChatRow({super.key, required this.thread});
 
   final ChatThread thread;
 
@@ -207,5 +224,69 @@ class _GhostBar extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppTokens.radiusCard),
       ),
     );
+  }
+}
+
+/// The list's tail cell: kicks the next page when it becomes visible, shows
+/// a spinner while the page is in flight, and a tappable retry if the page
+/// failed. `onLoad` returns false only on failure.
+class _LoadMoreCell extends StatefulWidget {
+  const _LoadMoreCell({
+    super.key,
+    required this.loading,
+    required this.onLoad,
+  });
+
+  final bool loading;
+  final Future<bool> Function() onLoad;
+
+  @override
+  State<_LoadMoreCell> createState() => _LoadMoreCellState();
+}
+
+class _LoadMoreCellState extends State<_LoadMoreCell> {
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.loading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    }
+  }
+
+  Future<void> _load() async {
+    if (!mounted || _failed || widget.loading) return;
+    final ok = await widget.onLoad();
+    if (mounted && !ok) setState(() => _failed = true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.loading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 18),
+        child: Center(
+          child: SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(strokeWidth: 2.4),
+          ),
+        ),
+      );
+    }
+    if (_failed) {
+      return Center(
+        child: TextButton.icon(
+          onPressed: () {
+            setState(() => _failed = false);
+            _load();
+          },
+          icon: const Icon(Icons.refresh_rounded),
+          label: const Text('Load more'),
+        ),
+      );
+    }
+    return const SizedBox.shrink();
   }
 }

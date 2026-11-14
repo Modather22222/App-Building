@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'models.dart';
 import 'supabase_config.dart';
 
 /// Thin, best-effort Supabase-backed projects store.
@@ -56,14 +57,32 @@ class ProjectRepository {
     }
   }
 
-  /// Projects newest-first, as the list screen renders them.
-  Future<List<ProjectRow>> listProjects(String userId) async {
+  /// Projects newest-first, as the list screen renders them, one page at a
+  /// time (Phase 8: the list screen must not load an unbounded feed).
+  ///
+  /// Keyset pagination on (created_at, id) — NOT offset — so a row inserted
+  /// or deleted while paging can neither duplicate nor skip a page. The
+  /// [olderThan] cursor continues strictly after a previous page's last row.
+  Future<List<ProjectRow>> listProjects(
+    String userId, {
+    int limit = 40,
+    PageCursor? olderThan,
+  }) async {
     try {
-      final rows = await SupabaseConfig.client
-          .from('projects')
-          .select()
+      final query = SupabaseConfig.client.from('projects').select();
+      if (olderThan != null) {
+        // Strictly older than the boundary pair, ties resolved by id — the
+        // exact mirror of the sort below.
+        query.or(
+          'created_at.lt.${olderThan.atUtcIso},'
+          'and(created_at.eq.${olderThan.atUtcIso},id.lt.${olderThan.lastId})',
+        );
+      }
+      final rows = await query
           .eq('user_id', userId)
-          .order('created_at', ascending: false);
+          .order('created_at', ascending: false)
+          .order('id', ascending: false)
+          .range(0, limit - 1);
       return [
         for (final r in rows as List)
           ProjectRow(
@@ -85,6 +104,26 @@ class ProjectRepository {
             updatedAt: DateTime.parse(r['updated_at'] as String),
           ),
       ];
+    } catch (_) {
+      throw ProjectStoreOffline();
+    }
+  }
+
+  /// Authoritative in-cycle usage for the profile meter. The server is the
+  /// truth here because list screens are paginated: a `scale`-plan user can
+  /// hold 100 builds in one month — more than a single page holds — so a
+  /// count derived from whatever page is on screen would silently lie.
+  Future<int> countProjectsThisCycle(DateTime periodStart) async {
+    try {
+      final rows = await SupabaseConfig.client
+          .from('projects')
+          .select('refused')
+          .gte('created_at', periodStart.toUtc().toIso8601String());
+      // Same semantics the meter always had: a refusal is a recorded
+      // failure, not spent budget.
+      return [
+        for (final r in rows as List) if (!(r['refused'] as bool? ?? false)) r,
+      ].length;
     } catch (_) {
       throw ProjectStoreOffline();
     }

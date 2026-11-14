@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/theme/tokens.dart';
-import '../../data/models.dart';
 import '../../data/profile_repository.dart';
 import '../../data/providers.dart';
 import '../projects/projects_providers.dart';
@@ -14,7 +13,9 @@ class ProfileScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(authProvider);
-    final projects = ref.watch(projectsProvider);
+    // Phase 8 — usage is counted server-side (list screens paginate; a page
+    // would under-count high-plan users).
+    final cycleUsage = ref.watch(cycleUsageProvider);
     final colors = Theme.of(context).colorScheme;
 
     final name = session?.name ?? 'Guest dev';
@@ -60,7 +61,7 @@ class ProfileScreen extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: AppTokens.sectionGap),
-          _PlanCard(projectsThisMonth: _usedThisCycle(projects)),
+          _PlanCard(cycleUsage: cycleUsage),
           const SizedBox(height: AppTokens.sectionGap),
           _sectionLabel('SETTINGS', context),
           const SizedBox(height: AppTokens.gapSm),
@@ -145,17 +146,6 @@ class ProfileScreen extends ConsumerWidget {
         ],
       ),
     );
-  }
-
-  int _usedThisCycle(List<AppProject> projects) {
-    final now = DateTime.now();
-    final monthStart = DateTime(now.year, now.month);
-    var used = 0;
-    for (final p in projects) {
-      if (p.refused) continue; // a refusal is a recorded failure, not budget
-      if (p.createdAt.isAfter(monthStart)) used++;
-    }
-    return used;
   }
 
   String _initials(String name) {
@@ -272,9 +262,9 @@ class _NotificationsTileState extends State<_NotificationsTile> {
 }
 
 class _PlanCard extends ConsumerWidget {
-  const _PlanCard({required this.projectsThisMonth});
+  const _PlanCard({required this.cycleUsage});
 
-  final int projectsThisMonth;
+  final AsyncValue<int> cycleUsage;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -324,7 +314,9 @@ class _PlanCard extends ConsumerWidget {
             const SizedBox(height: AppTokens.gapLg),
             _Meter(
               label: 'Projects / month',
-              used: projectsThisMonth,
+              // Degrade: while the count is in flight the meter renders the
+              // loaded value (0) — the DB trigger enforces the real limit.
+              used: cycleUsage.valueOrNull ?? 0,
               total: isUnlimited ? 0 : limit,
             ),
             const SizedBox(height: AppTokens.gapMd),

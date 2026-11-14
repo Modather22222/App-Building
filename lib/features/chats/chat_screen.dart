@@ -164,7 +164,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Widget build(BuildContext context) {
     final messages = ref.watch(messagesProvider(widget.threadId));
     ChatThread? thread;
-    for (final t in ref.watch(chatsProvider)) {
+    for (final t in ref.watch(chatsProvider).items) {
       if (t.id == widget.threadId) {
         thread = t;
         break;
@@ -213,7 +213,10 @@ class _MessageList extends StatelessWidget {
       itemCount: messages.length,
       itemBuilder: (context, index) {
         final message = messages[messages.length - 1 - index];
+        // Phase 8 — item keys: bubble state (selection, animations) tracks
+        // the message, not its slot in the reversed list.
         return _MessageBubble(
+          key: ValueKey('msg-${message.id}'),
           message: message,
           onStartBuild: () => onStartBuild(message),
         );
@@ -223,7 +226,7 @@ class _MessageList extends StatelessWidget {
 }
 
 class _MessageBubble extends StatelessWidget {
-  const _MessageBubble({required this.message, required this.onStartBuild});
+  const _MessageBubble({super.key, required this.message, required this.onStartBuild});
 
   final ChatMessage message;
   final VoidCallback onStartBuild;

@@ -14,17 +14,15 @@ final chatRepositoryProvider = Provider<ChatRepository?>((ref) {
   return const ChatRepository();
 });
 
-String? _currentUserId() {
-  if (!SupabaseConfig.enabled) return null;
-  return SupabaseConfig.client.auth.currentUser?.id;
-}
-
-class ChatsState extends Notifier<List<ChatThread>> {
+class ChatsState extends Notifier<PagedList<ChatThread>> {
   String? _bootstrappedFor;
   bool _disposed = false;
 
+  /// Rows per server page (same page as projects).
+  static const int pageSize = 40;
+
   @override
-  List<ChatThread> build() {
+  PagedList<ChatThread> build() {
     // Phase 7 — re-key on auth changes (AuthSession == by user id, so token
     // refreshes don't rebuild): sign-out clears the list, sign-in loads the
     // new account's threads. No cross-account leakage.
@@ -34,29 +32,121 @@ class ChatsState extends Notifier<List<ChatThread>> {
       _bootstrappedFor = userId;
       if (userId != null) unawaited(_loadFromStore(userId));
     }
-    return const [];
+    return const PagedList<ChatThread>([]);
   }
 
   Future<void> _loadFromStore(String userId) async {
     final repo = ref.read(chatRepositoryProvider);
     if (repo == null) return;
     try {
-      final rows = await repo.listChats(userId).timeout(
-        const Duration(seconds: 5),
-      );
+      final rows = await repo
+          .listChats(userId, limit: pageSize)
+          .timeout(const Duration(seconds: 5));
       if (_disposed) return; // Phase 7 — disposed mid-fetch
-      state = [
-        for (final row in rows)
-          ChatThread(
-            id: row.id,
-            title: row.title,
-            createdAt: row.createdAt,
-            updatedAt: row.updatedAt,
-          ),
-      ];
+      _applyPage(
+        [
+          for (final row in rows)
+            ChatThread(
+              id: row.id,
+              title: row.title,
+              createdAt: row.createdAt,
+              updatedAt: row.updatedAt,
+            ),
+        ],
+        more: false,
+      );
     } catch (_) {
       // Offline or store unavailable — in-memory list continues to work.
     }
+  }
+
+  /// Fetches the next page when the list is long enough to paginate.
+  /// Returns `true` when no retry would help, `false` on failure — the
+  /// load-more cell flips into a tappable retry on `false`.
+  Future<bool> loadMore() async {
+    if (state.loadingMore || !state.hasMore) return true;
+    final repo = ref.read(chatRepositoryProvider);
+    final userId = ref.read(authProvider)?.id;
+    if (repo == null || userId == null) return true;
+    final oldest = _oldest(state.items);
+    if (oldest == null) return true;
+
+    state = state.copyWith(loadingMore: true);
+    try {
+      final rows = await repo
+          .listChats(
+            userId,
+            limit: pageSize,
+            olderThan: PageCursor(
+              atUtcIso: oldest.createdAt.toUtc().toIso8601String(),
+              lastId: oldest.id,
+            ),
+          )
+          .timeout(const Duration(seconds: 5));
+      if (_disposed) return true;
+      _applyPage(
+        [
+          for (final row in rows)
+            ChatThread(
+              id: row.id,
+              title: row.title,
+              createdAt: row.createdAt,
+              updatedAt: row.updatedAt,
+            ),
+        ],
+        more: true,
+      );
+    } catch (_) {
+      if (!_disposed) state = state.copyWith(loadingMore: false);
+      return false;
+    }
+    if (!_disposed) state = state.copyWith(loadingMore: false);
+    return true;
+  }
+
+  /// Merges a server page into the list. The initial page keeps locally
+  /// created rows (optimistic threads the server has not echoed yet);
+  /// deeper pages append below the loaded ones, deduped by id.
+  void _applyPage(List<ChatThread> threads, {required bool more}) {
+    final full = threads.length >= pageSize;
+    if (more) {
+      final known = {for (final t in state.items) t.id};
+      state = state.copyWith(
+        items: [
+          ...state.items,
+          ...[for (final t in threads) if (!known.contains(t.id)) t],
+        ],
+        hasMore: full,
+        loadingMore: false,
+      );
+      return;
+    }
+    final known = {for (final t in threads) t.id};
+    final extras = [
+      for (final t in state.items)
+        if (!known.contains(t.id)) t,
+    ];
+    state = PagedList<ChatThread>(
+      [...extras, ...threads]..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
+      hasMore: full,
+    );
+  }
+
+  /// The last row of everything loaded so far — the keyset page boundary.
+  ChatThread? _oldest(List<ChatThread> items) {
+    ChatThread? oldest;
+    for (final t in items) {
+      if (oldest == null) {
+        oldest = t;
+        continue;
+      }
+      final byDate = t.createdAt.compareTo(oldest.createdAt);
+      if (byDate < 0 ||
+          (byDate == 0 && t.id.compareTo(oldest.id) < 0)) {
+        oldest = t;
+      }
+    }
+    return oldest;
   }
 
   ChatThread create() {
@@ -67,10 +157,10 @@ class ChatsState extends Notifier<List<ChatThread>> {
       createdAt: now,
       updatedAt: now,
     );
-    state = [thread, ...state];
+    state = state.copyWith(items: [thread, ...state.items]);
 
     final repo = ref.read(chatRepositoryProvider);
-    final userId = _currentUserId();
+    final userId = ref.read(authProvider)?.id;
     if (repo != null && userId != null) {
       unawaited(
         _safe(
@@ -87,15 +177,17 @@ class ChatsState extends Notifier<List<ChatThread>> {
 
   void renameFromFirstMessage(String id, String message) {
     final title = _titleFrom(message);
-    state = [
-      for (final t in state)
-        if (t.id == id)
-          t
-            ..title = title
-            ..updatedAt = DateTime.now()
-        else
-          t,
-    ];
+    state = state.copyWith(
+      items: [
+        for (final t in state.items)
+          if (t.id == id)
+            t
+              ..title = title
+              ..updatedAt = DateTime.now()
+          else
+            t,
+      ],
+    );
     _push(
       id,
       update: ChatUpdate(
@@ -107,10 +199,12 @@ class ChatsState extends Notifier<List<ChatThread>> {
 
   void touch(String id) {
     final now = DateTime.now();
-    state = [
-      for (final t in state)
-        if (t.id == id) t..updatedAt = now else t,
-    ];
+    state = state.copyWith(
+      items: [
+        for (final t in state.items)
+          if (t.id == id) t..updatedAt = now else t,
+      ],
+    );
     _push(id, update: ChatUpdate(updatedAt: now));
   }
 
@@ -144,7 +238,8 @@ class ChatUpdate {
   final DateTime? updatedAt;
 }
 
-final chatsProvider = NotifierProvider<ChatsState, List<ChatThread>>(
+final chatsProvider =
+    NotifierProvider<ChatsState, PagedList<ChatThread>>(
   ChatsState.new,
 );
 
@@ -157,7 +252,7 @@ typedef _PendingInsert = ({
   String? planSummary,
 });
 
-class MessagesState extends FamilyNotifier<List<ChatMessage>, String> {
+class MessagesState extends AutoDisposeFamilyNotifier<List<ChatMessage>, String> {
   bool _bootstrapped = false;
   String? _bootstrappedForSession;
   Future<void>? _bootstrapInFlight;
@@ -170,6 +265,15 @@ class MessagesState extends FamilyNotifier<List<ChatMessage>, String> {
   Timer? _outboxTimer;
   bool _flushing = false;
   bool _disposed = false;
+
+  // Test seam: the retry backstop period (production: 6 s).
+  Duration outboxRetryInterval = const Duration(seconds: 6);
+
+  // Phase 8 — with autoDispose, queued persistence must survive the screen
+  // closing: a keep-alive link holds this provider open while rows wait in
+  // the outbox and is released the moment the outbox drains. A thread with
+  // no pending rows (the common case) is disposable immediately.
+  KeepAliveLink? _keepAlive;
 
   @override
   List<ChatMessage> build(String arg) {
@@ -184,7 +288,12 @@ class MessagesState extends FamilyNotifier<List<ChatMessage>, String> {
       _outboxTimer?.cancel();
       _outboxTimer = null;
     }
-    ref.onDispose(() => _disposed = true);
+    ref.onDispose(() {
+      _disposed = true;
+      _outboxTimer?.cancel();
+      _outboxTimer = null;
+      _flushPendingAfterDispose();
+    });
     if (!_bootstrapped) {
       _bootstrapped = true;
       // Defer past build(): bootstrap's synchronous path (mock mode seeds
@@ -265,7 +374,14 @@ class MessagesState extends FamilyNotifier<List<ChatMessage>, String> {
 
   void _enqueue(_PendingInsert row) {
     _outbox.add(row);
-    _outboxTimer ??= Timer.periodic(const Duration(seconds: 6), (_) => _flushOutbox());
+    // Riverpod note: keepAlive() is legal any time while mounted — holding
+    // the link keeps this autoDispose entry alive through the flush.
+    _keepAlive ??= ref.keepAlive();
+    _outboxTimer ??=
+        Timer.periodic(outboxRetryInterval, (_) => _flushOutbox());
+    // First attempt is immediate: a transient hiccup usually clears within a
+    // second, so the 6 s timer stays a backstop rather than the first try.
+    unawaited(_flushOutbox());
   }
 
   Future<void> _flushOutbox() async {
@@ -295,7 +411,45 @@ class MessagesState extends FamilyNotifier<List<ChatMessage>, String> {
       if (_outbox.isEmpty) {
         _outboxTimer?.cancel();
         _outboxTimer = null;
+        _keepAlive?.close();
+        _keepAlive = null;
       }
+    }
+  }
+
+  /// Called from onDispose: the provider is going away with rows still
+  /// queued. One last drain attempt, hand-rolled so it never touches the
+  /// provider again — if the store is still unreachable the rows are lost
+  /// (a restart shows the turn as never-sent; the screen kept its copy).
+  void _flushPendingAfterDispose() {
+    if (_outbox.isEmpty) return;
+    final rows = List<_PendingInsert>.of(_outbox);
+    _outbox.clear();
+    _keepAlive = null;
+    try {
+      final store = ref.read(chatRepositoryProvider);
+      if (store == null) return;
+      final chatId = arg;
+      unawaited(
+        () async {
+          for (final row in rows) {
+            try {
+              await store.insertMessage(
+                id: row.id,
+                chatId: chatId,
+                role: row.role,
+                content: row.content,
+                planName: row.planName,
+                planSummary: row.planSummary,
+              );
+            } catch (_) {
+              break; // store still down — nothing further to try
+            }
+          }
+        }(),
+      );
+    } catch (_) {
+      // The element is gone; the rows were already cleared either way.
     }
   }
 
@@ -405,8 +559,12 @@ class MessagesState extends FamilyNotifier<List<ChatMessage>, String> {
   }
 }
 
+/// Phase 8 — autoDispose family: an unwatched thread no longer pins its
+/// whole message history in memory. Pending outbox rows hold a keep-alive
+/// link until they are safely written (see [_flushOutbox]).
 final messagesProvider =
-    NotifierProvider.family<MessagesState, List<ChatMessage>, String>(
+    NotifierProvider.autoDispose
+        .family<MessagesState, List<ChatMessage>, String>(
       MessagesState.new,
     );
 

@@ -1,3 +1,4 @@
+import 'models.dart';
 import 'supabase_config.dart';
 
 /// Thin, best-effort Supabase-backed chat store.
@@ -70,14 +71,27 @@ class ChatRepository {
     }
   }
 
-  /// Chats newest-first, as the list screen renders them.
-  Future<List<ChatRow>> listChats(String userId) async {
+  /// Chats newest-first, as the list screen renders them, one page at a
+  /// time (Phase 8). Keyset pagination on (created_at, id) — mirrors
+  /// [ProjectRepository.listProjects]; ties resolved identically.
+  Future<List<ChatRow>> listChats(
+    String userId, {
+    int limit = 40,
+    PageCursor? olderThan,
+  }) async {
     try {
-      final rows = await SupabaseConfig.client
-          .from('chats')
-          .select()
+      final query = SupabaseConfig.client.from('chats').select();
+      if (olderThan != null) {
+        query.or(
+          'created_at.lt.${olderThan.atUtcIso},'
+          'and(created_at.eq.${olderThan.atUtcIso},id.lt.${olderThan.lastId})',
+        );
+      }
+      final rows = await query
           .eq('user_id', userId)
-          .order('created_at', ascending: false);
+          .order('created_at', ascending: false)
+          .order('id', ascending: false)
+          .range(0, limit - 1);
       return [
         for (final r in rows as List)
           ChatRow(
