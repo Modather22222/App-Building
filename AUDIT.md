@@ -276,9 +276,33 @@ actually reach Sentry (app-side is already live).
 ### Phase 8 — Scale-out architecture
 1. Monorepo sharding (repo per N apps or per month) + clone pruning
 2. Concurrency plan: account pool growth math, jittered backoff, dedicated read token
-3. Family providers → autoDispose with `ref.mounted` guards; user-keyed state invalidation on sign-out
-4. Derived lookup providers (`projectByIdProvider`) + list item keys + lifecycle-aware poll
-5. List pagination (chats/projects) before 1 000-row screens
+3. ~~Family providers → autoDispose + user-keyed state invalidation~~ **DONE
+   2026-10-30 (c0c2476)** — `messagesProvider` is now autoDispose family
+   (unwatched threads stop pinning their history in memory); pending outbox
+   rows hold a keep-alive link that releases the moment the queue drains, and
+   dispose runs one last hand-rolled drain attempt (store-captured, no
+   post-dispose ref use). Sign-out invalidation already re-keys all three
+   states on `authProvider` (Phase 7). Locked by tests (fresh reboot, outbox
+   keeps entry alive → drains → disposable).
+4. ~~Derived lookup + item keys + lifecycle-aware poll~~ **DONE 2026-10-30
+   (c0c2476)** — `projectByIdProvider` (detail screen watches exactly its
+   row), ValueKey'd rows in all three list/bubble builders, poll tick skips
+   when backgrounded and `AppLifecycleListener.onResume` refreshes on the
+   spot (locked by a test that walks paused→hidden→inactive→resumed —
+   `resumed` straight from `paused` trips the listener's transition assert,
+   which the binding dispatch swallows silently).
+5. ~~List pagination (chats/projects)~~ **DONE 2026-10-30 (c0c2476)** —
+   keyset paging on (created_at, id), NOT offset (inserts/deletes mid-paging
+   can neither duplicate nor skip pages); 40-row pages, self-chaining
+   load-more cells (keyed by the loaded count) with spinner + tappable
+   retry; `hasMore` converges on a short page and survives page-1 refreshes.
+   The meter became `cycleUsageProvider` — server-counted (a `scale`-plan
+   user can hold 100 builds/month, more than a page shows). Live proof: the
+   exact `or=(created_at.lt.X,and(created_at.eq.X,id.lt.Y))` wire shape
+   walked the real DB in 5 pages (54 projects) and 2 pages (22 chats) —
+   byte-identical to the SQL ground truth — and the tie branch was proven
+   server-side (temp table: boundary yields exactly the strictly-older
+   pair). 30/30 tests green.
 
 ### Phase 9 — Engineering velocity
 1. Inject `SupabaseClient` through repository constructors → repo/provider tests (the untested HIGH list)
