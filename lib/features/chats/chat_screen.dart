@@ -7,8 +7,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/theme/tokens.dart';
+import '../../core/utils/friendly_copy.dart';
 import '../../core/utils/ids.dart';
 import '../../data/agent/agent_chat_service.dart';
+import '../../data/agent/build_status.dart';
 import '../../data/mock/mock_chat_service.dart';
 import '../../data/models.dart';
 import '../../data/supabase_config.dart';
@@ -96,9 +98,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       ),
     );
 
-    // History for the real agent: every visible turn except the greeting and
-    // the streaming placeholder — includes the user message just added.
+    // History for the real agent: the live app-status digest first, then
+    // every visible turn (the user's question stays last).
+    final statusContext = buildStatusDigest(ref.read(projectsProvider).items);
     final history = <AgentTurn>[
+      if (statusContext.isNotEmpty) AgentTurn('user', statusContext),
       for (final m in ref.read(messagesProvider(widget.threadId)))
         if (m.id != replyId && !m.id.startsWith('welcome-'))
           AgentTurn(
@@ -115,7 +119,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       (chunk) {
         switch (chunk) {
           case TextChunk(:final text):
-            _messages.setText(replyId, text);
+            _messages.setText(replyId, friendlyAgentText(text));
           case PlanChunk(:final appName, :final summary):
             _messages.attachPlan(replyId, appName: appName, summary: summary);
         }
@@ -127,9 +131,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       onError: (Object error) {
         _messages.setText(
           replyId,
-          error is AgentChatException
-              ? error.message
-              : 'Something went wrong on my side. Try again in a moment.',
+          friendlyError(
+            error is AgentChatException ? error.message : error.toString(),
+          ),
         );
         _messages.finishStreaming(replyId);
         _streamingReplyId = null;
@@ -155,8 +159,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           name: message.planName!,
           summary: message.planSummary ?? '',
           prompt: prompt,
+          chatId: widget.threadId,
         );
     _messages.markActionUsed(message.id);
+    _messages.attachBuild(message.id, projectId);
     context.push('/project/$projectId');
   }
 
@@ -272,7 +278,16 @@ class _MessageBubble extends StatelessWidget {
                 color: isUser ? colors.onPrimary : colors.onSurface,
               ),
             ),
-          if (!isUser && message.planName != null && !message.actionUsed) ...[
+          if (!isUser && message.projectId != null) ...[
+            const SizedBox(height: AppTokens.gapMd),
+            OutlinedButton.icon(
+              onPressed: () => context.push('/project/${message.projectId}'),
+              icon: const Icon(Icons.open_in_new_rounded, size: 20),
+              label: const Text('View your app'),
+            ),
+          ] else if (!isUser &&
+              message.planName != null &&
+              !message.actionUsed) ...[
             const SizedBox(height: AppTokens.gapMd),
             FilledButton.icon(
               onPressed: onStartBuild,

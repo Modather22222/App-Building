@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/theme/tokens.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/friendly_copy.dart';
 import '../../core/utils/links.dart';
 import '../../data/models.dart';
 import '../../data/supabase_config.dart';
@@ -21,9 +23,31 @@ class ProjectDetailScreen extends ConsumerWidget {
     // row instead of scanning the whole list on every rebuild.
     final project = ref.watch(projectByIdProvider(projectId));
     if (project == null) {
+      // A just-started build can briefly be absent from this screen while
+      // the list catches up — never flash "doesn't exist" at the user.
       return Scaffold(
-        appBar: AppBar(title: const Text('Build details')),
-        body: const Center(child: Text('This app no longer exists.')),
+        appBar: AppBar(title: const Text('Your app')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(AppTokens.gapLg),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CircularProgressIndicator(),
+                const SizedBox(height: AppTokens.gapLg),
+                const Text(
+                  'Getting your app ready…',
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: AppTokens.gapMd),
+                TextButton(
+                  onPressed: () => context.go('/apps'),
+                  child: const Text('See all your apps'),
+                ),
+              ],
+            ),
+          ),
+        ),
       );
     }
 
@@ -45,7 +69,7 @@ class ProjectDetailScreen extends ConsumerWidget {
           _BuildInfo(project: project),
           if (project.failed && project.error != null) ...[
             const SizedBox(height: AppTokens.gapMd),
-            _FailureCard(message: project.error!),
+            _FailureCard(message: friendlyError(project.error)),
           ],
         ],
       ),
@@ -129,10 +153,8 @@ class _BuildTimeline extends StatelessWidget {
             const SizedBox(height: AppTokens.gapMd),
             Text(
               project.repo != null
-                  ? 'Build runs on GitHub Actions in the shared '
-                      'App Building build repo.'
-                  : 'The build starts on GitHub Actions once the build '
-                      'service dispatches it.',
+                  ? 'We are putting the finishing touches on your app.'
+                  : 'Your app will be made shortly.',
               style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
             ),
           ],
@@ -267,7 +289,7 @@ class _FailureCard extends StatelessWidget {
                 Icon(Icons.error_outline_rounded, color: AppTokens.failedColor(context)),
                 const SizedBox(width: 10),
                 Text(
-                  'Build report',
+                  'What happened',
                   style: text.titleSmall?.copyWith(
                     color: AppTokens.failedColor(context),
                   ),
@@ -346,12 +368,11 @@ class _BuildInfo extends StatelessWidget {
         : null;
 
     final rows = <String, String>{
-      'Repository': project.repo ?? 'assigned on build start',
       'Requested':
-          '${shortDate(project.createdAt)} \u00b7 ${clockTime(project.createdAt)}',
-      'Status': project.failed ? 'Failed' : project.stage.label,
-      'Build': buildText ?? 'assigned on build completion',
-      'Artifact': project.apkUrl != null ? 'app-release.apk' : 'pending',
+          '${shortDate(project.createdAt)} · ${clockTime(project.createdAt)}',
+      'Status': project.failed ? 'Needs another try' : project.stage.label,
+      'Update': buildText ?? 'coming soon',
+      'Install file': project.apkUrl != null ? 'ready' : 'not yet',
     };
 
     return Card(
@@ -407,11 +428,11 @@ class _StickyBar extends ConsumerWidget {
 
     final (label, onPressed) = switch (project) {
       _ when project.failed => (
-        'Retry build',
+        'Try again',
         () => ref.read(projectsProvider.notifier).retry(project.id),
       ),
       _ when project.stage == BuildStage.ready => (
-        'Download APK',
+        'Get the app',
         () => _downloadApk(context, project),
       ),
       _ => ('${project.stage.short}\u2026', null as void Function()?),
@@ -455,42 +476,12 @@ class _StickyBar extends ConsumerWidget {
                 Expanded(
                   child: FilledButton(onPressed: onPressed, child: Text(label)),
                 ),
-                if (project.stage == BuildStage.ready && !project.failed) ...[
-                  const SizedBox(width: AppTokens.gapSm),
-                  OutlinedButton(
-                    onPressed: project.repo == null
-                        ? null
-                        : () => _openRepo(context, project),
-                    child: const Text('Repo'),
-                  ),
-                ],
               ],
             ),
           ],
         ),
       ),
     );
-  }
-
-  Future<void> _openRepo(BuildContext context, AppProject project) async {
-    HapticFeedback.lightImpact();
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final url = Uri.https('github.com', '/${project.repo}');
-      final launched = await launchUrl(
-        url,
-        mode: LaunchMode.externalApplication,
-      );
-      if (!launched) {
-        messenger.showSnackBar(
-          const SnackBar(content: Text('Could not open the repo link.')),
-        );
-      }
-    } catch (_) {
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Could not open the repo link.')),
-      );
-    }
   }
 
   Future<void> _downloadApk(BuildContext context, AppProject project) async {
@@ -500,7 +491,7 @@ class _StickyBar extends ConsumerWidget {
     if (apkUrl == null) {
       messenger.showSnackBar(
         const SnackBar(
-          content: Text('The APK link is still syncing — retry in a moment.'),
+          content: Text('Your app is almost ready — try again in a moment.'),
         ),
       );
       return;

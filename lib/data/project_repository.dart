@@ -33,6 +33,7 @@ class ProjectRepository {
     required String prompt,
     required String summary,
     DateTime? createdAt,
+    String? chatId,
   }) async {
     final at = (createdAt ?? DateTime.now()).toUtc().toIso8601String();
     try {
@@ -46,6 +47,7 @@ class ProjectRepository {
         'stage_times': {'generating': at},
         'created_at': at,
         'updated_at': at,
+        'chat_id': ?chatId,
       });
     } on PostgrestException catch (e) {
       if (e.message.contains('Monthly limit reached')) {

@@ -24,9 +24,9 @@ class MockChatService {
   MockChatService._();
 
   static const String greeting =
-      "Hey! I'm your App Building agent. Describe a Flutter app and I'll scope "
-      'it with you, generate the full project, push it to GitHub and build an '
-      'APK you can install. What should we build today?';
+      "Hey! I'm here to help you make an app. Describe what you have in mind "
+      'and we will shape it together, then get it ready for you to install. '
+      'What should we make?';
 
   static Stream<ReplyChunk> reply(String userText) async* {
     if (_looksLikeAppIdea(userText)) {
@@ -53,8 +53,7 @@ class MockChatService {
       '\u2022 3 core screens, one primary job per screen\n'
       '\u2022 Local-first data, cloud hooks ready for later\n'
       '\u2022 Clean state management, zero clutter in the first cut\n\n'
-      'Confirm and I will generate the complete Flutter project, push it to '
-      'GitHub and queue an APK build for you.',
+      'Confirm and I will make the whole app and get it ready to install.',
     );
     await Future<void>.delayed(const Duration(milliseconds: 250));
 
@@ -70,7 +69,7 @@ class MockChatService {
     if (t.contains('hi') || t.contains('hello') || t.contains('hey')) {
       yield* _streamText(
         'Hey! Tell me what the app is for and I will take it from idea to an '
-        'installable APK.',
+        'app you can install.',
       );
       return;
     }
@@ -122,7 +121,7 @@ class MockChatService {
         .where((w) => w.length > 2 && !stop.contains(w))
         .take(2)
         .toList();
-    if (words.isEmpty) return 'New Flutter App';
+    if (words.isEmpty) return 'New App';
     return words.map((w) => w[0].toUpperCase() + w.substring(1)).join(' ');
   }
 }

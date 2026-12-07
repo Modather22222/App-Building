@@ -373,7 +373,7 @@ class _EmptyProjects extends StatelessWidget {
             const SizedBox(height: AppTokens.gapSm),
             Text(
               'Chat with the agent and hit "Build this app" to queue your '
-              'first APK build.',
+              'first app.',
               textAlign: TextAlign.center,
               style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
             ),

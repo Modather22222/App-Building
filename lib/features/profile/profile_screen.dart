@@ -304,7 +304,7 @@ class _PlanCard extends ConsumerWidget {
                 Text(
                   session == null
                       ? 'local device'
-                      : 'built on GitHub Actions',
+                      : 'made just for you',
                   style: text.bodySmall?.copyWith(
                     color: colors.onSurfaceVariant,
                   ),
@@ -331,7 +331,7 @@ class _PlanCard extends ConsumerWidget {
             const SizedBox(height: AppTokens.gapSm),
             Text(
               'Live usage — server-derived, resets each calendar month. '
-              'The build service enforces this limit server-side.',
+              'Your plan sets a monthly app limit. We check it for you.',
               style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
             ),
           ],

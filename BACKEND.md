@@ -436,3 +436,34 @@ since been cleaned up).
   of how many historical app sources the repo has accumulated.
 - Owner tuning: set `prune_after_days` in `factory_settings` (e.g. 30 for a
   longer debugging window, `none` to disable).
+
+# Chat <-> apps bridge (no implementation jargon in the app)
+
+- `projects.chat_id` and `messages.project_id` (additive, indexed) link the
+  plan message, the build and the originating chat thread. The app sets both
+  when the user confirms a plan; the bubble becomes "View your app".
+- On success the worker writes one idempotent `messages` row
+  (`build-ok-<project_id>`, role `assistant`) into that thread with plain
+  language — it becomes part of the agent's history, so the next turn knows
+  the build finished. Best-effort: messaging can never fail a shipped build.
+  Failure notifications are intentionally not posted yet (follow-up).
+- The agent gets live status without an edge-function deploy: the chat screen
+  injects a compact digest of `projectsProvider` (name + ready/making/needs
+  another try) as the first history turn, with explicit instructions to
+  answer status questions truthfully and never name internal tools.
+- `MessagesState` merges new rows every 15 s while a thread is open, so the
+  completion note appears without a restart.
+- **Copy policy**: users never see tool/repository/runner/SDK names, raw
+  statuses or URLs. `lib/core/utils/friendly_copy.dart` is the display
+  boundary (`friendlyError`, `friendlyAgentText`); all visible strings were
+  rewritten in plain language. Backend diagnostics stay in the run logs and
+  this document — never on screen.
+
+# Detail-screen regression (2026-12-07)
+
+A freshly started build can briefly be absent from the detail screen while
+the list catches up. The screen now shows a friendly "Getting your app
+ready…" state with a route back to Apps instead of "doesn't exist".
+`projectByIdProvider` is keep-alive (not autoDispose) so pushing the detail
+route immediately after `create()` never re-creates the lookup against a
+stale list. Locked by widget + provider tests in `test/build_bridge_test.dart`.

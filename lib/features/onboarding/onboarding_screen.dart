@@ -123,14 +123,14 @@ class _ValuePage extends StatelessWidget {
           ),
           const SizedBox(height: 28),
           Text(
-            'Describe it. Ship it.',
+            'Describe it. We\'ll make it.',
             textAlign: TextAlign.center,
             style: text.headlineMedium?.copyWith(fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 12),
           Text(
-            'Chat with an agent that turns your idea into a complete Flutter '
-            'MVP — real screens, real code — and hands you the APK.',
+            'Chat with our helper to turn your idea into a real app — with '
+            'working screens and an install file ready for your phone.',
             textAlign: TextAlign.center,
             style: text.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
           ),
@@ -151,13 +151,13 @@ class _HowItWorksPage extends StatelessWidget {
     ),
     (
       Icons.smart_toy_outlined,
-      'The agent builds it',
-      'Generates the project, pushes it to GitHub.',
+      'We make your app',
+      'We put the screens and features together for you.',
     ),
     (
       Icons.install_mobile_rounded,
-      'Install the APK',
-      'GitHub Actions builds it — download and run.',
+      'Install it',
+      'We get it ready — then you can install and open it.',
     ),
   ];
 

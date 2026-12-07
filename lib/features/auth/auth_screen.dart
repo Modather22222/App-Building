@@ -144,7 +144,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                     children: [
                       Text('App Building', style: text.headlineSmall),
                       Text(
-                        'From prompt to installable APK',
+                        'From your idea to a real app',
                         style: text.bodySmall?.copyWith(
                           color: colors.onSurfaceVariant,
                         ),

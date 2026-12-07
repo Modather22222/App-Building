@@ -377,6 +377,7 @@ class _FakeChatRepo extends ChatRepository {
     required String content,
     String? planName,
     String? planSummary,
+    String? projectId,
   }) async {}
 
   @override
@@ -397,6 +398,7 @@ class _ToggleStore extends ChatRepository {
     required String content,
     String? planName,
     String? planSummary,
+    String? projectId,
   }) async {
     if (failInsert) throw ChatStoreOffline();
     insertedIds.add(id);

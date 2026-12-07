@@ -94,6 +94,7 @@ class ChatMessage {
     this.isStreaming = false,
     this.planName,
     this.planSummary,
+    this.projectId,
     this.actionUsed = false,
   });
 
@@ -104,17 +105,21 @@ class ChatMessage {
   bool isStreaming;
   String? planName;
   String? planSummary;
+
+  /// Build this plan/notification came from — bridges chat to the Apps screen
+  /// (and lets the worker post a completion note back into this thread).
+  String? projectId;
   bool actionUsed;
 }
 
 /// Pipeline of a generated app. Order matters — the UI derives progress
 /// from the enum index.
 enum BuildStage {
-  generating('Generating code', 'Generating', '~1 min'),
-  pushing('Pushing to GitHub', 'Pushing', '~30 s'),
-  queued('Waiting for build runner', 'Queued', '~10–15 min'),
-  building('Building APK', 'Building', '~3 min'),
-  ready('Ready to download', 'Ready', '');
+  generating('Putting your app together', 'Preparing', '~1 min'),
+  pushing('Finishing your app', 'Finishing', '~30 s'),
+  queued('Waiting to be made', 'Waiting', '~10–15 min'),
+  building('Making your app', 'Making', '~3 min'),
+  ready('Ready to install', 'Ready', '');
 
   const BuildStage(this.label, this.short, this.eta);
 

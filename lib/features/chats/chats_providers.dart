@@ -250,6 +250,7 @@ typedef _PendingInsert = ({
   String content,
   String? planName,
   String? planSummary,
+  String? projectId,
 });
 
 class MessagesState extends AutoDisposeFamilyNotifier<List<ChatMessage>, String> {
@@ -263,6 +264,7 @@ class MessagesState extends AutoDisposeFamilyNotifier<List<ChatMessage>, String>
   // outbox, same as before, but a transient outage no longer eats turns).
   final List<_PendingInsert> _outbox = <_PendingInsert>[];
   Timer? _outboxTimer;
+  Timer? _messagePoll;
   bool _flushing = false;
   bool _disposed = false;
 
@@ -287,15 +289,30 @@ class MessagesState extends AutoDisposeFamilyNotifier<List<ChatMessage>, String>
       _outbox.clear();
       _outboxTimer?.cancel();
       _outboxTimer = null;
+      _messagePoll?.cancel();
+      _messagePoll = null;
     }
     ref.onDispose(() {
       _disposed = true;
       _outboxTimer?.cancel();
       _outboxTimer = null;
+      _messagePoll?.cancel();
+      _messagePoll = null;
       _flushPendingAfterDispose();
     });
     if (!_bootstrapped) {
       _bootstrapped = true;
+      // A build's completion note is written to this thread by the pipeline
+      // while the screen is open — a light merge poll picks it up (the
+      // greeting/outbox merge rules make repeated polls harmless).
+      if (ref.read(chatRepositoryProvider) != null) {
+        _messagePoll = Timer.periodic(
+          const Duration(seconds: 15),
+          (_) {
+            if (!_disposed) unawaited(_doBootstrap());
+          },
+        );
+      }
       // Defer past build(): bootstrap's synchronous path (mock mode seeds
       // the greeting with no await in between) touches state, which is
       // illegal while the provider is still building. Real-mode runs
@@ -338,6 +355,7 @@ class MessagesState extends AutoDisposeFamilyNotifier<List<ChatMessage>, String>
             text: row.content,
             planName: row.planName,
             planSummary: row.planSummary,
+            projectId: row.projectId,
             at: row.createdAt,
           ),
       ];
@@ -400,6 +418,7 @@ class MessagesState extends AutoDisposeFamilyNotifier<List<ChatMessage>, String>
             content: row.content,
             planName: row.planName,
             planSummary: row.planSummary,
+            projectId: row.projectId,
           );
           _outbox.removeAt(0);
         } catch (_) {
@@ -441,6 +460,7 @@ class MessagesState extends AutoDisposeFamilyNotifier<List<ChatMessage>, String>
                 content: row.content,
                 planName: row.planName,
                 planSummary: row.planSummary,
+                projectId: row.projectId,
               );
             } catch (_) {
               break; // store still down — nothing further to try
@@ -470,6 +490,7 @@ class MessagesState extends AutoDisposeFamilyNotifier<List<ChatMessage>, String>
               chatId: arg,
               role: 'user',
               content: message.text,
+              projectId: message.projectId,
             );
           } catch (_) {
             // Phase 7 — queue for retry instead of losing the turn.
@@ -479,11 +500,30 @@ class MessagesState extends AutoDisposeFamilyNotifier<List<ChatMessage>, String>
               content: message.text,
               planName: null,
               planSummary: null,
+              projectId: message.projectId,
             ));
           }
         })(),
       );
     }
+  }
+
+  /// Links a plan message to the build it launched: the bubble becomes a
+  /// shortcut to the Apps screen, and the bridge lets the pipeline post its
+  /// completion note back into this thread. Best-effort persistence.
+  void attachBuild(String messageId, String projectId) {
+    substitute(messageId, (m) => m..projectId = projectId);
+    final store = ref.read(chatRepositoryProvider);
+    if (store == null) return;
+    unawaited(
+      (() async {
+        try {
+          await store.linkMessageProject(messageId, projectId);
+        } catch (_) {
+          // Degrade: the in-memory shortcut still works this session.
+        }
+      })(),
+    );
   }
 
   void setText(String messageId, String text) =>
@@ -525,6 +565,7 @@ class MessagesState extends AutoDisposeFamilyNotifier<List<ChatMessage>, String>
           content: finalReply.text,
           planName: finalReply.planName,
           planSummary: finalReply.planSummary,
+          projectId: finalReply.projectId,
         );
         try {
           await store.insertMessage(
@@ -534,6 +575,7 @@ class MessagesState extends AutoDisposeFamilyNotifier<List<ChatMessage>, String>
             content: row.content,
             planName: row.planName,
             planSummary: row.planSummary,
+            projectId: row.projectId,
           );
         } catch (_) {
           // Phase 7 — the outbox retries instead of losing the reply.

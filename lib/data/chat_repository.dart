@@ -56,6 +56,7 @@ class ChatRepository {
     required String content,
     String? planName,
     String? planSummary,
+    String? projectId,
   }) async {
     try {
       await SupabaseConfig.client.from('messages').insert({
@@ -65,7 +66,22 @@ class ChatRepository {
         'content': content,
         'plan_name': ?planName,
         'plan_summary': ?planSummary,
+        'project_id': ?projectId,
       });
+    } catch (_) {
+      throw ChatStoreOffline();
+    }
+  }
+
+  /// Best-effort link of a plan message to the build it launched. A failed
+  /// write only loses the cross-screen shortcut for that message — the chat
+  /// keeps working from memory.
+  Future<void> linkMessageProject(String messageId, String projectId) async {
+    try {
+      await SupabaseConfig.client
+          .from('messages')
+          .update({'project_id': projectId})
+          .eq('id', messageId);
     } catch (_) {
       throw ChatStoreOffline();
     }
@@ -126,6 +142,7 @@ class ChatRepository {
             content: r['content'] as String,
             planName: r['plan_name'] as String?,
             planSummary: r['plan_summary'] as String?,
+            projectId: r['project_id'] as String?,
             createdAt: DateTime.parse(r['created_at'] as String),
           ),
       ];
@@ -157,6 +174,7 @@ class MessageRow {
     required this.createdAt,
     this.planName,
     this.planSummary,
+    this.projectId,
   });
 
   final String id;
@@ -164,5 +182,6 @@ class MessageRow {
   final String content;
   final String? planName;
   final String? planSummary;
+  final String? projectId;
   final DateTime createdAt;
 }

@@ -184,7 +184,7 @@ class _EmptyChats extends StatelessWidget {
             ),
             const SizedBox(height: AppTokens.gapLg),
             Text(
-              'Describe an app. Get an APK.',
+              'Describe an app. Get it ready to install.',
               textAlign: TextAlign.center,
               style: text.titleLarge?.copyWith(fontWeight: FontWeight.w700),
             ),

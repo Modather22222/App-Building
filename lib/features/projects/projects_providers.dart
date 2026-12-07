@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/utils/friendly_copy.dart';
 import '../../data/models.dart';
 import '../../data/project_repository.dart';
 import '../../data/providers.dart';
@@ -15,11 +16,12 @@ final projectRepositoryProvider = Provider<ProjectRepository?>((ref) {
   return const ProjectRepository();
 });
 
-/// Phase 8 — derived lookup: the list is watched once here (memoized until
-/// it changes) and the detail screen subscribes to exactly its row instead
-/// of scanning the whole list on every build.
+/// Derived lookup: the detail screen subscribes to exactly its row instead
+/// of scanning the whole list on every build. Keep-alive (not autoDispose)
+/// so a screen pushed immediately after a create never re-creates the
+/// lookup against a stale list during navigation.
 final projectByIdProvider =
-    Provider.autoDispose.family<AppProject?, String>((ref, id) {
+    Provider.family<AppProject?, String>((ref, id) {
   for (final p in ref.watch(projectsProvider).items) {
     if (p.id == id) return p;
   }
@@ -353,11 +355,11 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
         final message =
             (data is Map && data['error'] is String)
                 ? data['error'] as String
-                : 'Build service returned status $status.';
-        _applyError(id, message);
+                : 'We could not start your app just now.';
+        _applyError(id, friendlyError(message));
       }
     } catch (_) {
-      _applyError(id, 'Could not reach the build service — retry shortly.');
+      _applyError(id, 'We could not start your app right now — try again shortly.');
     }
   }
 
@@ -377,6 +379,7 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
     required String name,
     required String summary,
     String prompt = '',
+    String? chatId,
   }) {
     final id = 'proj-${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}'
         '-${(_seq++).toRadixString(36)}';
@@ -398,7 +401,7 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
     final repo = ref.read(projectRepositoryProvider);
     final uid = ref.read(authProvider)?.id;
     if (repo != null && uid != null) {
-      unawaited(_persistAndDispatch(project, repo, uid));
+      unawaited(_persistAndDispatch(project, repo, uid, chatId));
     } else {
       _scheduleNext(id, 0);
     }
@@ -411,6 +414,7 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
     AppProject project,
     ProjectRepository repo,
     String uid,
+    String? chatId,
   ) async {
     try {
       await repo.insertProject(
@@ -420,9 +424,10 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
         prompt: project.prompt,
         summary: project.summary,
         createdAt: project.createdAt,
+        chatId: chatId,
       );
     } on ProjectLimitReached catch (e) {
-      _applyError(project.id, e.message);
+      _applyError(project.id, friendlyError(e.message));
       _markFailed(project.id);
       return;
     } on ProjectStoreOffline catch (e) {
@@ -430,12 +435,14 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
       // shown verbatim so failures are diagnosable from the screen.
       _applyError(
         project.id,
-        e.message ?? 'Could not reach the build service — retry below.',
+        friendlyError(
+          e.message ?? 'We could not start your app — try again below.',
+        ),
       );
       _markFailed(project.id);
       return;
     } catch (_) {
-      _applyError(project.id, 'Could not reach the factory — retry below.');
+      _applyError(project.id, 'We could not start your app — try again below.');
       _markFailed(project.id);
       return;
     }
