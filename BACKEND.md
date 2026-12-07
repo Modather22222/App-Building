@@ -377,4 +377,62 @@ matching sha256. Downloaded locally: gzip magic ok, decompresses to 360 728 B,
 - rclone is **not preinstalled** on ubuntu-latest — pin 1.69.1 and copy the
   binary to `/usr/local/bin` (install step is in the workflow).
 - B2 bucket-scoped keys + rclone's S3 provider = `403 Forbidden` on HeadObject
-  even when the key holds readFiles — use the native `b2` backend.
+  even when the key holds readFiles - use the native `b2` backend.
+
+# Phase 8 — Build-repo scaling (the monorepo pool)
+
+## Decision: prune + partial clone, NOT sharding
+
+Each pool account owns one `app-building-outputs` monorepo; every generated
+app is a committed `apps/<project-id>/` tree plus a release tag `af-<id>`.
+Sharding ("a repo per N apps/month") was considered and **rejected**: it
+multiplies repos per account, dilutes the original reason for the monorepo
+(GitHub's repo-creation burst limiter), and changes nothing about per-build
+clone cost on its own. What actually grows the clone is (a) old blobs in
+history and (b) stale app trees in the working copy — both are fixable in
+place. Revisit only if a single working tree exceeds ~1 GB or GitHub starts
+warning on repo size.
+
+## Measured baseline (2026-11-14, before pruning)
+
+| pool account | repo size | app dirs |
+|---|---|---|
+| hesab59hesba | 35,254 KB | 14 |
+| Modather22222 | 38,075 KB | 24 |
+| modatherclacher | 35,579 KB | 13 |
+
+The worst *single* app dir held 62 MB across 30 blobs — legacy builds from
+before the Phase 6 B2 file allowlist committed `.dart_tool`, gradle and build
+outputs. Every worker full-cloned one of these monorepos per build, so the
+build paid for all history of every app (including dirs whose DB rows had
+since been cleaned up).
+
+## Mechanism (`scripts/worker.sh`)
+
+1. **Partial clone**: `git clone --filter=blob:none`. Commit/tree objects stay
+   complete (so `mono_push`'s `git rebase origin/main` merge-base still
+   works); history blobs are fetched lazily and never downloaded per build.
+   `--depth 1` is deliberately NOT used — it breaks rebase when origin/main
+   advances.
+2. **Clone pruning**: `factory_settings['prune_after_days']` (default 14;
+   `none` disables). For each `apps/<id>` whose **last commit touching that
+   path** is older than the cutoff, delete the dir; deletions ride in the
+   worker's own commit — no extra push, no extra race. Git-age (not DB-age)
+   makes it orphan-proof (dirs with deleted rows still prune) and retry-aware
+   (a retry push refreshes the path's date). Safe because the pipeline never
+   re-reads committed sources: retries re-generate from the DB row and the
+   APK lives in the release tag; the deleted blobs remain in git history as
+   the audit trail.
+3. **Jittered retry ladder**: `with_retry` waits 15/30/60/120/240 s ±20%
+   (`awk srand(RANDOM*$$)`) so parallel workers' retries desynchronize
+   instead of re-tripping GitHub's secondary limiter in unison. The
+   structural-error fast-fail classification is unchanged.
+
+## Bounds after the change
+
+- Working tree ≈ (builds per retention window) × (~30 KB post-B2 sources)
+  — bounded by build RATE, not by total builds ever shipped.
+- Clone payload ≈ current tree blobs + all commit/tree metadata — independent
+  of how many historical app sources the repo has accumulated.
+- Owner tuning: set `prune_after_days` in `factory_settings` (e.g. 30 for a
+  longer debugging window, `none` to disable).

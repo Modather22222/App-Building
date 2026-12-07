@@ -169,8 +169,16 @@ trap 'fail "worker step failed at line $LINENO (see this run log)"' ERR
       -d "{\"updated_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" > /dev/null 2>&1 || true
   done ) &
 
+jitter() { # jitter <seconds> → ±20% — parallel workers desynchronize their
+           # retry ladders instead of sleeping in lockstep and re-tripping
+           # GitHub's secondary rate limiter in unison (Phase 8). srand(seed)
+           # is POSIX awk; the per-process seed varies across runners.
+  awk -v s="$1" -v seed="$((RANDOM * $$ % 100000))" \
+    'BEGIN { srand(seed); printf "%d", s * (0.8 + rand() * 0.4) }'
+}
+
 with_retry() { # with_retry <label> <cmd...> — bursty POST endpoints trip GitHub's
-               # secondary rate limits; backoff 15/30/60/120/240 clears them.
+               # secondary rate limits; backoff 15/30/60/120/240, ±20% jittered.
   local label="$1"; shift
   local delays=(15 30 60 120 240)
   local attempt=0
@@ -178,8 +186,10 @@ with_retry() { # with_retry <label> <cmd...> — bursty POST endpoints trip GitH
   log="$(mktemp)"
   for d in 0 "${delays[@]}"; do
     if [[ $attempt -gt 0 ]]; then
-      echo "  retrying ${label} in ${d}s (attempt $((attempt + 1)))"
-      sleep "$d"
+      local wait_for
+      wait_for="$(jitter "$d")"
+      echo "  retrying ${label} in ~${wait_for}s (attempt $((attempt + 1)))"
+      sleep "$wait_for"
     fi
     if "$@" 2>>"$log"; then
       rm -f "$log"
@@ -433,15 +443,18 @@ export GH_TOKEN="$CLAIM_PAT"
 rm -f request.md repair.md /tmp/opencode-agent.log 2> /dev/null || true
 gh auth setup-git > /dev/null 2>&1 || true
 
-# Clone (full depth — the monorepo is MBs of small sources; --depth 1 breaks
-# rebase merge-base computation the moment origin/main advances) the build
-# monorepo, creating it on first ever use.
+# Phase 8 — partial clone (--filter=blob:none): history blobs — every past
+# app's sources — stop being downloaded on every build. Commit and tree
+# objects stay complete, so the rebase merge-base below still works and
+# missing blobs are fetched lazily as the checkout/rebase touches them.
+# Together with the prune block further down (working tree bounded by the
+# retention window), per-build clone cost stops growing with history.
 if ! gh repo view "$BUILD_REPO" > /dev/null 2>&1; then
   with_retry "monorepo create" gh repo create "$BUILD_REPO" --public > /dev/null
   sleep 5
 fi
 MONO="$(mktemp -d)"
-with_retry "monorepo clone" git clone -q "https://github.com/${BUILD_REPO}.git" "$MONO"
+with_retry "monorepo clone" git clone -q --filter=blob:none "https://github.com/${BUILD_REPO}.git" "$MONO"
 mkdir -p "${MONO}/apps"
 
 # Fresh generated tree into its app folder (retry overwrites cleanly).
@@ -466,6 +479,37 @@ cp -a "$WORK"/. "$MONO_APP"/
 # rebase conflicts under bursts — Recipe Card, 2026-10-27).
 mkdir -p "${MONO}/.github/workflows"
 cp "$FACTORY_DIR/templates/app/build.yml" "${MONO}/.github/workflows/build.yml"
+
+# Phase 8 — clone pruning: app sources leave the working tree once untouched
+# for prune_after_days (factory_settings, default 14; 'none' disables).
+#
+# Nothing re-reads committed sources — retries re-generate from the DB row
+# and the APK lives in the per-app release tag — so the working tree stays
+# bounded by build RATE, not total history. Age comes from GIT, not the DB:
+# the last commit touching apps/<id> IS its last build attempt, which makes
+# the rule orphan-proof (dirs whose DB rows were cleaned up still prune) and
+# retry-aware (a retry push refreshes the dir's date, so it is never pruned
+# out from under an in-flight retry — the residual seconds-wide window is
+# accepted; a hit just fails that one build and the user retries). The
+# deletions ride in this worker's own commit — no extra push.
+PRUNE_AFTER=$(jq -r '.[] | select(.key == "prune_after_days") | .value // "14"' \
+  <<<"$(curl -sS -m 20 \
+    "${SUPABASE_URL}/rest/v1/factory_settings?key=eq.prune_after_days&select=key,value" \
+    -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+    -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" 2>/dev/null)" 2>/dev/null || true)
+if [[ "$PRUNE_AFTER" != "none" ]]; then
+  [[ "$PRUNE_AFTER" =~ ^[0-9]+$ ]] || PRUNE_AFTER=14
+  PRUNE_EPOCH=$(( $(date -u +%s) - PRUNE_AFTER * 86400 ))
+  for app_dir in "${MONO}"/apps/*; do
+    [[ -d "$app_dir" ]] || continue
+    APP_REL="${app_dir#"${MONO}/"}"
+    LAST_TS=$(git -C "$MONO" log -1 --format=%ct -- "$APP_REL" 2>/dev/null || echo "")
+    if [[ "$LAST_TS" =~ ^[0-9]+$ && "$LAST_TS" -lt "$PRUNE_EPOCH" ]]; then
+      rm -rf "$app_dir"
+      echo "pruned shipped app sources: ${APP_REL} (untouched for ${PRUNE_AFTER}d)"
+    fi
+  done
+fi
 
 # Push races under parallel workers → see mono_push above.
 mono_push() {
