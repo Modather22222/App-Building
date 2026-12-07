@@ -274,7 +274,22 @@ into Supabase dashboard → Edge Functions → Secrets so backend error paths
 actually reach Sentry (app-side is already live).
 
 ### Phase 8 — Scale-out architecture
-1. Monorepo sharding (repo per N apps or per month) + clone pruning
+1. ~~Monorepo sharding + clone pruning~~ **DONE 2026-12-07 (8146e35)** —
+   **no sharding** (it multiplies repos without reducing clone cost; the
+   monorepo exists to dodge GitHub's repo-creation burst limiter). Instead:
+   `git clone --filter=blob:none` (history blobs never downloaded per build;
+   commits+trees stay complete so rebase merge-base works) + git-age clone
+   pruning (`factory_settings.prune_after_days`, default 14, `none` disables)
+   — an app dir whose last commit is older than the cutoff leaves the
+   working tree, deletions ride the worker's own commit, orphan-proof and
+   retry-aware; `with_retry` backoff 15/30/60/120/240 ±20% jitter. Live
+   proof: build run **47904218766 GREEN** on the new code; pool monorepo app
+   dirs went **14→2 / 24→1 / 13→2** (legacy dirs held 50–62 MB of pre-B2
+   artifacts; git storage stays ~35 MB — that history is exactly what
+   `blob:none` stops downloading). GitHub-side obstacle: a zombie
+   `workflow_dispatch` run on `main` sat pre-queued with 0 jobs and raw cancel
+   returned HTTP 409 — bypassed via a temporary ref (deleted afterwards);
+   defaults restored to 14 days, test rows cleaned.
 2. Concurrency plan: account pool growth math, jittered backoff, dedicated read token
 3. ~~Family providers → autoDispose + user-keyed state invalidation~~ **DONE
    2026-10-30 (c0c2476)** — `messagesProvider` is now autoDispose family
