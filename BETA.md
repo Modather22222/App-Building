@@ -2,19 +2,30 @@
 
 ## Distribution decision (locked 2026-10-28)
 
-**Direct APK now, Play Store later.**
+**Direct APK now, Play Store next.**
 
 - Direct: the rolling link `github.com/Modather22222/App-Building/releases/
   latest-build/app-release.apk` + per-app APKs from each generated app's
   release tag. Zero review friction for the beta.
 - Play Store (post-beta) requires, in order:
-  1. A real upload keystore (current APKs are debug-signed) + signing discipline.
+  1. A dedicated upload keystore with signing discipline (DONE: CI decodes
+     `KEYSTORE_*` secrets and signs every release AAB/APK).
   2. The privacy policy URL (PRIVACY.md hosted — use the repo raw link).
   3. Data-safety form: auth data (email), user content (chats/prompts),
      no third-party sharing — matches PRIVACY.md.
-  4. appDensity of store listing: screenshots from the app (chat, build
-     timeline, download screen).
+  4. Store listing assets and data-safety answers: see `PLAY_STORE.md`.
 
+## Support channel
+
+Public GitHub Issues on `Modather22222/App-Building` is the beta support
+channel; the Profile screen links to it. Include the app version (shown in
+About), a short description, and the build status text if relevant. Never
+paste tokens or private keys into an issue.
+
+## Status and pricing
+
+`STATUS.md` lists automated checks and where to read live status.
+`PRICING.md` records the current provisional tiers and the validation plan.
 ## Beta recruitment (target: 10–20 Flutter devs)
 
 Post template (X/reddit/Discord):

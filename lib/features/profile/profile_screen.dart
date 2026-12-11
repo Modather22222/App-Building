@@ -131,6 +131,16 @@ class ProfileScreen extends ConsumerWidget {
                     mode: LaunchMode.externalApplication,
                   ),
                 ),
+                const Divider(height: 1, indent: AppTokens.gutter),
+                ListTile(
+                  leading: const Icon(Icons.help_outline_rounded),
+                  title: const Text('Help & support'),
+                  subtitle: const Text('Questions or a problem with a build'),
+                  onTap: () => launchUrl(
+                    Uri.https('github.com', '/Modather22222/App-Building/issues'),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                ),
               ],
             ),
           ),
