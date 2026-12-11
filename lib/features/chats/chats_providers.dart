@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/utils/ids.dart';
+import '../../core/utils/paging.dart';
 import '../../data/chat_repository.dart';
 import '../../data/mock/mock_chat_service.dart';
 import '../../data/models.dart';
@@ -133,21 +134,11 @@ class ChatsState extends Notifier<PagedList<ChatThread>> {
   }
 
   /// The last row of everything loaded so far — the keyset page boundary.
-  ChatThread? _oldest(List<ChatThread> items) {
-    ChatThread? oldest;
-    for (final t in items) {
-      if (oldest == null) {
-        oldest = t;
-        continue;
-      }
-      final byDate = t.createdAt.compareTo(oldest.createdAt);
-      if (byDate < 0 ||
-          (byDate == 0 && t.id.compareTo(oldest.id) < 0)) {
-        oldest = t;
-      }
-    }
-    return oldest;
-  }
+  ChatThread? _oldest(List<ChatThread> items) => oldestByCreatedAt(
+        items,
+        (t) => t.createdAt,
+        (t) => t.id,
+      );
 
   ChatThread create() {
     final now = DateTime.now();

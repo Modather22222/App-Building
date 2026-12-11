@@ -6,9 +6,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/utils/friendly_copy.dart';
+import '../../core/utils/paging.dart';
 import '../../data/models.dart';
 import '../../data/project_repository.dart';
 import '../../data/providers.dart';
+import '../../data/simulation/build_simulator.dart';
 import '../../data/supabase_config.dart';
 
 final projectRepositoryProvider = Provider<ProjectStore?>((ref) {
@@ -72,10 +74,10 @@ final cycleUsageProvider = FutureProvider.autoDispose<int>((ref) async {
 /// Backend-less mode keeps the Phase-1 timer simulation so the unlock flow
 /// still demos end-to-end without any server.
 class ProjectsState extends Notifier<PagedList<AppProject>> {
-  final Map<String, int> _runs = <String, int>{};
-  int _seq = 0;
   String? _bootstrappedFor;
   bool _disposed = false;
+  BuildSimulator? _simulator;
+  int _seq = 0;
   Timer? _poll;
   AppLifecycleListener? _lifecycle;
 
@@ -97,13 +99,6 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
   // whole session (ids are timestamp-based, so a collision is impossible).
   final Set<String> _tombstones = <String>{};
 
-  static const List<Duration> _stageDurations = [
-    Duration(seconds: 6), // generating
-    Duration(seconds: 4), // pushing
-    Duration(seconds: 5), // queued
-    Duration(seconds: 7), // building -> ready
-  ];
-
   static const Duration _pollInterval = Duration(seconds: 12);
 
   /// Rows per server page. Comfortably above the free plan's monthly cap;
@@ -112,7 +107,7 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
 
   @override
   PagedList<AppProject> build() {
-    // Phase 7 — re-key on auth changes: sign-out clears the list, sign-in
+    _simulator = BuildSimulator(onStage: _applySimulatedStage);    // Phase 7 — re-key on auth changes: sign-out clears the list, sign-in
     // loads the new account's projects. AuthSession compares by user id, so
     // token refreshes do NOT rebuild (no churn, no cross-account leakage).
     // (Riverpod recreates the notifier instance on every rebuild, so all
@@ -121,6 +116,7 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
     final userId = session?.id;
     ref.onDispose(() {
       _disposed = true;
+      _simulator?.dispose();
       _poll?.cancel();
       _poll = null;
       _disposeLifecycleListener();
@@ -292,20 +288,11 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
 
   /// The last row of everything loaded so far — the keyset page boundary.
   /// Mirrors the server's `order(created_at desc, id desc)`.
-  AppProject? _oldestServerRow() {
-    AppProject? oldest;
-    for (final p in _server.values) {
-      if (oldest == null) {
-        oldest = p;
-        continue;
-      }
-      final byDate = p.createdAt.compareTo(oldest.createdAt);
-      if (byDate < 0 || (byDate == 0 && p.id.compareTo(oldest.id) < 0)) {
-        oldest = p;
-      }
-    }
-    return oldest;
-  }
+  AppProject? _oldestServerRow() => oldestByCreatedAt(
+        _server.values,
+        (p) => p.createdAt,
+        (p) => p.id,
+      );
 
   AppProject _fromRow(ProjectRow row) {
     final started = <BuildStage, DateTime>{};
@@ -425,7 +412,7 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
     if (repo != null && uid != null) {
       unawaited(_persistAndDispatch(project, repo, uid, chatId, parentProjectId));
     } else {
-      _scheduleNext(id, 0);
+      _simulator!.start(id);
     }
     return id;
   }
@@ -512,7 +499,7 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
     if (repo != null && uid != null) {
       unawaited(_retryDispatch(id, repo, uid));
     } else {
-      _scheduleNext(id, 0);
+      _simulator!.start(id);
     }
   }
 
@@ -558,7 +545,7 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
   }
 
   void fail(String id) {
-    _runs[id] = (_runs[id] ?? 0) + 1; // cancel pending timers
+    _simulator?.cancel(id); // cancel pending simulated stages
     final current = _byId(id);
     if (current == null || !current.isActive) return;
     final updated =
@@ -573,7 +560,7 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
   }
 
   void remove(String id) {
-    _runs[id] = (_runs[id] ?? 0) + 1; // cancel pending timers
+    _simulator?.cancel(id); // cancel pending simulated stages
     // Phase 7 — tombstone BEFORE the server delete: if the delete fails, the
     // 12 s poll must not resurrect the row mid-session.
     _tombstones.add(id);
@@ -605,37 +592,21 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
     return null;
   }
 
-  // --- backend-less simulation (Phase 1 behavior) -------------------------
+  // --- backend-less simulation ---------------------------------------------
 
-  void _scheduleNext(String id, int index) {
-    final token = (_runs[id] ?? 0) + 1;
-    _runs[id] = token;
-
-    unawaited(
-      Future<void>.delayed(_stageDurations[index], () {
-        if (_runs[id] != token) return;
-        final current = _byId(id);
-        if (current == null || !current.isActive) return;
-
-        final nextStage = BuildStage.values[current.stageIndex + 1];
-        final now = DateTime.now();
-        current
-          ..stageFinished[current.stage] = now
-          ..stage = nextStage;
-        if (nextStage != BuildStage.ready) {
-          current.stageStarted[nextStage] = now;
-        }
-        state = state.copyWith(
-          items: [for (final p in state.items) p.id == id ? current : p],
-        );
-
-        if (nextStage != BuildStage.ready) {
-          _scheduleNext(id, index + 1);
-        } else {
-          HapticFeedback.mediumImpact();
-        }
-      }),
-    );
+  void _applySimulatedStage(String id, BuildStage stage, bool finished) {
+    final current = _byId(id);
+    if (current == null || !current.isActive) return;
+    final now = DateTime.now();
+    current.stageFinished[current.stage] = now;
+    current.stage = stage;
+    if (!finished) current.stageStarted[stage] = now;
+    final items = [
+      for (final p in state.items) p.id == id ? current : p,
+    ];
+    _syncServer(items);
+    state = state.copyWith(items: items);
+    if (finished) HapticFeedback.mediumImpact();
   }
 }
 
