@@ -9,7 +9,7 @@ import '../../data/models.dart';
 import '../../data/providers.dart';
 import '../../data/supabase_config.dart';
 
-final chatRepositoryProvider = Provider<ChatRepository?>((ref) {
+final chatRepositoryProvider = Provider<ChatStore?>((ref) {
   if (!SupabaseConfig.enabled) return null;
   return const ChatRepository();
 });

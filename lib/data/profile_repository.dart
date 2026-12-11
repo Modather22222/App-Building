@@ -1,3 +1,5 @@
+import 'package:supabase_flutter/supabase_flutter.dart';
+
 import 'supabase_config.dart';
 
 /// Profile row + authoritative usage accounting.
@@ -18,13 +20,22 @@ class PlanLimits {
   static int of(String plan) => map[plan] ?? 3;
 }
 
-class ProfileRepository {
-  const ProfileRepository();
+/// Provider-facing seam, swappable in tests.
+abstract interface class ProfileStore {
+  Future<ProfileRow?> fetch();
+}
+
+class ProfileRepository implements ProfileStore {
+  const ProfileRepository({this.client});
+  final SupabaseClient? client;
+
+  SupabaseClient get _db => client ?? SupabaseConfig.client;
 
   /// Own profile row (RLS guarantees it is strictly the bearer's).
+  @override
   Future<ProfileRow?> fetch() async {
     try {
-      final rows = await SupabaseConfig.client
+      final rows = await _db
           .from('profiles')
           .select('plan, display_name')
           .limit(1);

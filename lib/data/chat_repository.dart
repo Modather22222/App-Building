@@ -1,3 +1,5 @@
+import 'package:supabase_flutter/supabase_flutter.dart';
+
 import 'models.dart';
 import 'supabase_config.dart';
 
@@ -8,16 +10,60 @@ import 'supabase_config.dart';
 /// white-screen failure philosophy from Phase 1 ("never brick the app").
 class ChatStoreOffline implements Exception {}
 
-class ChatRepository {
-  const ChatRepository();
+/// The seam providers depend on: implementations can be swapped in tests
+/// without touching Supabase or any provider logic.
+abstract interface class ChatStore {
+  Future<void> insertChat({
+    required String id,
+    required String userId,
+    required String title,
+  });
 
+  Future<void> renameChat({
+    required String id,
+    String? title,
+    DateTime? updatedAt,
+  });
+
+  Future<void> touchChat({required String id, DateTime? updatedAt});
+
+  Future<void> insertMessage({
+    required String id,
+    required String chatId,
+    required String role,
+    required String content,
+    String? planName,
+    String? planSummary,
+    String? projectId,
+  });
+
+  Future<void> linkMessageProject(String messageId, String projectId);
+
+  Future<List<ChatRow>> listChats(
+    String userId, {
+    int limit,
+    PageCursor? olderThan,
+  });
+
+  Future<List<MessageRow>> listMessages(String chatId);
+}
+
+class ChatRepository implements ChatStore {
+  const ChatRepository({this.client});
+  final SupabaseClient? client;
+
+  /// Injected in tests; production falls back to the configured singleton.
+  SupabaseClient get _db => client ?? SupabaseConfig.client;
+
+  @override
+  @override
   Future<void> insertChat({
     required String id,
     required String userId,
     required String title,
   }) async {
     try {
-      await SupabaseConfig.client.from('chats').insert({
+      await _db.from('chats').insert({
         'id': id,
         'user_id': userId,
         'title': title,
@@ -27,12 +73,16 @@ class ChatRepository {
     }
   }
 
+  @override
+  @override
   Future<void> renameChat({
     required String id,
     String? title,
     DateTime? updatedAt,
   }) => _touch(id, title: title, updatedAt: updatedAt);
 
+  @override
+  @override
   Future<void> touchChat({required String id, DateTime? updatedAt}) =>
       _touch(id, updatedAt: updatedAt);
 
@@ -43,12 +93,14 @@ class ChatRepository {
         'updated_at': ?updatedAt?.toIso8601String(),
       };
       if (patch.isEmpty) return;
-      await SupabaseConfig.client.from('chats').update(patch).eq('id', id);
+      await _db.from('chats').update(patch).eq('id', id);
     } catch (_) {
       throw ChatStoreOffline();
     }
   }
 
+  @override
+  @override
   Future<void> insertMessage({
     required String id,
     required String chatId,
@@ -59,7 +111,7 @@ class ChatRepository {
     String? projectId,
   }) async {
     try {
-      await SupabaseConfig.client.from('messages').insert({
+      await _db.from('messages').insert({
         'id': id,
         'chat_id': chatId,
         'role': role,
@@ -76,9 +128,11 @@ class ChatRepository {
   /// Best-effort link of a plan message to the build it launched. A failed
   /// write only loses the cross-screen shortcut for that message — the chat
   /// keeps working from memory.
+  @override
+  @override
   Future<void> linkMessageProject(String messageId, String projectId) async {
     try {
-      await SupabaseConfig.client
+      await _db
           .from('messages')
           .update({'project_id': projectId})
           .eq('id', messageId);
@@ -90,13 +144,14 @@ class ChatRepository {
   /// Chats newest-first, as the list screen renders them, one page at a
   /// time (Phase 8). Keyset pagination on (created_at, id) — mirrors
   /// [ProjectRepository.listProjects]; ties resolved identically.
+  @override
   Future<List<ChatRow>> listChats(
     String userId, {
     int limit = 40,
     PageCursor? olderThan,
   }) async {
     try {
-      final query = SupabaseConfig.client.from('chats').select();
+      final query = _db.from('chats').select();
       if (olderThan != null) {
         query.or(
           'created_at.lt.${olderThan.atUtcIso},'
@@ -123,9 +178,10 @@ class ChatRepository {
   }
 
   /// Messages oldest-first, as the conversation renders them.
+  @override
   Future<List<MessageRow>> listMessages(String chatId) async {
     try {
-      final rows = await SupabaseConfig.client
+      final rows = await _db
           .from('messages')
           .select()
           .eq('chat_id', chatId)

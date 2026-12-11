@@ -11,7 +11,7 @@ import '../../data/project_repository.dart';
 import '../../data/providers.dart';
 import '../../data/supabase_config.dart';
 
-final projectRepositoryProvider = Provider<ProjectRepository?>((ref) {
+final projectRepositoryProvider = Provider<ProjectStore?>((ref) {
   if (!SupabaseConfig.enabled) return null;
   return const ProjectRepository();
 });
@@ -434,7 +434,7 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
   /// the insert — that message becomes the project's failure card, no dispatch.
   Future<void> _persistAndDispatch(
     AppProject project,
-    ProjectRepository repo,
+    ProjectStore repo,
     String uid,
     String? chatId,
     String? parentProjectId,
@@ -520,7 +520,7 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
   /// tolerate the duplicate-key case, reset worker-owned columns, dispatch.
   Future<void> _retryDispatch(
     String id,
-    ProjectRepository repo,
+    ProjectStore repo,
     String uid,
   ) async {
     final current = _byId(id);

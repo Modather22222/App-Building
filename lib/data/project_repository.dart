@@ -23,9 +23,40 @@ class ProjectLimitReached implements Exception {
   final String message;
 }
 
-class ProjectRepository {
-  const ProjectRepository();
+/// Provider-facing seam — swappable in tests without a live client.
+abstract interface class ProjectStore {
+  Future<void> insertProject({
+    required String id,
+    required String userId,
+    required String name,
+    required String prompt,
+    required String summary,
+    DateTime? createdAt,
+    String? chatId,
+    String? parentProjectId,
+  });
 
+  Future<List<ProjectRow>> listProjects(
+    String userId, {
+    int limit,
+    PageCursor? olderThan,
+  });
+
+  Future<int> countProjectsThisCycle(DateTime periodStart);
+
+  Future<void> resetForRetry({required String id, DateTime? at});
+
+  Future<void> delete(String id);
+}
+
+class ProjectRepository implements ProjectStore {
+  const ProjectRepository({this.client});
+  final SupabaseClient? client;
+
+  SupabaseClient get _db => client ?? SupabaseConfig.client;
+
+  @override
+  @override
   Future<void> insertProject({
     required String id,
     required String userId,
@@ -38,7 +69,7 @@ class ProjectRepository {
   }) async {
     final at = (createdAt ?? DateTime.now()).toUtc().toIso8601String();
     try {
-      await SupabaseConfig.client.from('projects').insert({
+      await _db.from('projects').insert({
         'id': id,
         'user_id': userId,
         'name': name,
@@ -67,13 +98,14 @@ class ProjectRepository {
   /// Keyset pagination on (created_at, id) — NOT offset — so a row inserted
   /// or deleted while paging can neither duplicate nor skip a page. The
   /// [olderThan] cursor continues strictly after a previous page's last row.
+  @override
   Future<List<ProjectRow>> listProjects(
     String userId, {
     int limit = 40,
     PageCursor? olderThan,
   }) async {
     try {
-      final query = SupabaseConfig.client.from('projects').select();
+      final query = _db.from('projects').select();
       if (olderThan != null) {
         // Strictly older than the boundary pair, ties resolved by id — the
         // exact mirror of the sort below.
@@ -119,9 +151,10 @@ class ProjectRepository {
   /// truth here because list screens are paginated: a `scale`-plan user can
   /// hold 100 builds in one month — more than a single page holds — so a
   /// count derived from whatever page is on screen would silently lie.
+  @override
   Future<int> countProjectsThisCycle(DateTime periodStart) async {
     try {
-      final rows = await SupabaseConfig.client
+      final rows = await _db
           .from('projects')
           .select('refused')
           .gte('created_at', periodStart.toUtc().toIso8601String());
@@ -136,10 +169,12 @@ class ProjectRepository {
   }
 
   /// Retry path: worker-owned columns fall back to a fresh generating state.
+  @override
+  @override
   Future<void> resetForRetry({required String id, DateTime? at}) async {
     final atUtc = (at ?? DateTime.now()).toUtc().toIso8601String();
     try {
-      await SupabaseConfig.client.from('projects').update({
+      await _db.from('projects').update({
         'status': 'generating',
         'error': null,
         'refused': false,
@@ -152,9 +187,11 @@ class ProjectRepository {
     }
   }
 
+  @override
+  @override
   Future<void> delete(String id) async {
     try {
-      await SupabaseConfig.client.from('projects').delete().eq('id', id);
+      await _db.from('projects').delete().eq('id', id);
     } catch (_) {
       throw ProjectStoreOffline();
     }

@@ -97,7 +97,9 @@ class ProfileState extends Notifier<ProfileRow?> {
     // Re-fetches on every auth change (sign-in / sign-out / account switch).
     final session = ref.watch(authProvider);
     ref.onDispose(() => _disposed = true);
-    if (session == null || !SupabaseConfig.enabled) return null;
+    if (session == null || ref.read(profileRepositoryProvider) == null) {
+      return null;
+    }
     unawaited(_load());
     return null;
   }
@@ -109,7 +111,7 @@ class ProfileState extends Notifier<ProfileRow?> {
   }
 }
 
-final profileRepositoryProvider = Provider<ProfileRepository?>((ref) {
+final profileRepositoryProvider = Provider<ProfileStore?>((ref) {
   if (!SupabaseConfig.enabled) return null;
   return const ProfileRepository();
 });
