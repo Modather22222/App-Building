@@ -336,12 +336,35 @@ actually reach Sentry (app-side is already live).
   `parent_project_id`, "Change this app" → original scope in chat → new
   linked version with its own APK. 50/50 tests green.
 
-### Phase 9 — Engineering velocity
-1. Inject `SupabaseClient` through repository constructors → repo/provider tests (the untested HIGH list)
-2. CI job that shell-checks + smoke-tests worker.sh (bash -n + synthetic classification already exists — wire into CI)
-3. Riverpod 3 + go_router typed-routes migration (after dispose-guards land)
-4. God-file splits; move simulation behind a pipeline interface; hoist duplicated utils
-5. `package_info_plus` for versions; errorBuilder + deep-link return path
+### Phase 9 — Engineering velocity — ALL DONE (Dec 2026)
 
-### Phase 10 — Launch
-Play listing (signed .aab ready) + data-safety form, support channel, status page, beta feedback synthesis (BETA.md), plan pricing validation from funnel data.
+1. ~~Inject SupabaseClient / testable data layer~~ **DONE (88523c2)** —
+   `ChatStore`/`ProjectStore`/`ProfileStore` interfaces; repositories accept
+   an injected `SupabaseClient`, providers depend on the seams; profile-state
+   provider test added.
+2. ~~CI shell-check for worker.sh~~ **DONE (c15d53e)** — sourceable
+   `worker_lib.sh` (jitter, permanent-failure classifier, git-age prune),
+   offline smoke test in `scripts/test_worker_lib.sh`, `worker-check.yml`
+   on `scripts/**` changes.
+3. ~~Riverpod 3 + typed routes~~ **DONE (5f171e2)** — fused Notifier family
+   (constructor arg), keepAlive close-callback, AsyncData API; generated
+   `$appRoutes` typed routes wired into the shell (go_router 18.2).
+4. ~~God-file splits / simulation / utils~~ **DONE (27c7042, 66f2fdc)** —
+   `BuildSimulator` interface, shared `paging.dart`, `worker_lib.sh`, and
+   chat/detail screens split into `part` files (650→226, ~700→342 lines).
+5. ~~package_info_plus / errorBuilder / deep links~~ **DONE (cc708e2)** —
+   About version from platform, friendly router error screen returning to Apps.
+
+### Phase 10 — Launch — DONE (1083324)
+
+`PLAY_STORE.md` (listing copy, data-safety table, signed-AAB steps from CI),
+`STATUS.md` (all automated checks + live status), `PRICING.md` (current tiers
++ honest note that the funnel sample is too small to validate pricing),
+`BETA.md` refreshed, in-app Help & support link to public Issues. Play Console
+submission itself remains an owner dashboard step (no credentials here).
+
+### Android CI fix (9a39fd6)
+
+Every push had failed at "Build APK" because `sentry_flutter` (added in Phase 7)
+requires Android API 26+ while `build.gradle.kts` used Flutter's default 24.
+Raised `minSdk = 26`; run 48826005424 completed **success**.
