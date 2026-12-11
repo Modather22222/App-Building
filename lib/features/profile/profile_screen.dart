@@ -316,7 +316,7 @@ class _PlanCard extends ConsumerWidget {
               label: 'Projects / month',
               // Degrade: while the count is in flight the meter renders the
               // loaded value (0) — the DB trigger enforces the real limit.
-              used: cycleUsage.valueOrNull ?? 0,
+              used: (cycleUsage is AsyncData<int> ? cycleUsage.value : null) ?? 0,
               total: isUnlimited ? 0 : limit,
             ),
             const SizedBox(height: AppTokens.gapMd),

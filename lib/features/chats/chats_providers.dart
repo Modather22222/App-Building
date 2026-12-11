@@ -253,7 +253,10 @@ typedef _PendingInsert = ({
   String? projectId,
 });
 
-class MessagesState extends AutoDisposeFamilyNotifier<List<ChatMessage>, String> {
+class MessagesState extends Notifier<List<ChatMessage>> {
+  MessagesState(this.arg);
+  final String arg;
+
   bool _bootstrapped = false;
   String? _bootstrappedForSession;
   Future<void>? _bootstrapInFlight;
@@ -275,10 +278,10 @@ class MessagesState extends AutoDisposeFamilyNotifier<List<ChatMessage>, String>
   // closing: a keep-alive link holds this provider open while rows wait in
   // the outbox and is released the moment the outbox drains. A thread with
   // no pending rows (the common case) is disposable immediately.
-  KeepAliveLink? _keepAlive;
+  void Function()? _releaseKeepAlive;
 
   @override
-  List<ChatMessage> build(String arg) {
+  List<ChatMessage> build() {
     // Phase 7 — re-key on auth changes (AuthSession == by user id, so token
     // refreshes don't rebuild); a new account resets the outbox so the
     // previous account's queue is never flushed into its context.
@@ -394,7 +397,7 @@ class MessagesState extends AutoDisposeFamilyNotifier<List<ChatMessage>, String>
     _outbox.add(row);
     // Riverpod note: keepAlive() is legal any time while mounted — holding
     // the link keeps this autoDispose entry alive through the flush.
-    _keepAlive ??= ref.keepAlive();
+    _releaseKeepAlive ??= ref.keepAlive().close;
     _outboxTimer ??=
         Timer.periodic(outboxRetryInterval, (_) => _flushOutbox());
     // First attempt is immediate: a transient hiccup usually clears within a
@@ -430,8 +433,8 @@ class MessagesState extends AutoDisposeFamilyNotifier<List<ChatMessage>, String>
       if (_outbox.isEmpty) {
         _outboxTimer?.cancel();
         _outboxTimer = null;
-        _keepAlive?.close();
-        _keepAlive = null;
+        _releaseKeepAlive?.call();
+        _releaseKeepAlive = null;
       }
     }
   }
@@ -444,7 +447,7 @@ class MessagesState extends AutoDisposeFamilyNotifier<List<ChatMessage>, String>
     if (_outbox.isEmpty) return;
     final rows = List<_PendingInsert>.of(_outbox);
     _outbox.clear();
-    _keepAlive = null;
+    _releaseKeepAlive = null;
     try {
       final store = ref.read(chatRepositoryProvider);
       if (store == null) return;
