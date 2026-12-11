@@ -34,6 +34,7 @@ class ProjectRepository {
     required String summary,
     DateTime? createdAt,
     String? chatId,
+    String? parentProjectId,
   }) async {
     final at = (createdAt ?? DateTime.now()).toUtc().toIso8601String();
     try {
@@ -48,6 +49,7 @@ class ProjectRepository {
         'created_at': at,
         'updated_at': at,
         'chat_id': ?chatId,
+        'parent_project_id': ?parentProjectId,
       });
     } on PostgrestException catch (e) {
       if (e.message.contains('Monthly limit reached')) {
@@ -102,6 +104,8 @@ class ProjectRepository {
             buildInfo:
                 (r['build_info'] as Map?)?.cast<String, dynamic>(),
             refused: (r['refused'] as bool?) ?? false,
+            parentProjectId: r['parent_project_id'] as String?,
+            chatId: r['chat_id'] as String?,
             createdAt: DateTime.parse(r['created_at'] as String),
             updatedAt: DateTime.parse(r['updated_at'] as String),
           ),
@@ -172,6 +176,8 @@ class ProjectRow {
     this.error,
     this.refused,
     this.buildInfo,
+    this.parentProjectId,
+    this.chatId,
   });
 
   final String id;
@@ -185,6 +191,8 @@ class ProjectRow {
   final bool? refused;
   final Map<String, dynamic> stageTimes; // {stage: iso, stage_done: iso}
   final Map<String, dynamic>? buildInfo; // {run_id, run_number, size_bytes}
+  final String? parentProjectId;
+  final String? chatId;
   final DateTime createdAt;
   final DateTime updatedAt;
 }

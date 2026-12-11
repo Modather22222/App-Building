@@ -459,6 +459,35 @@ since been cleaned up).
   rewritten in plain language. Backend diagnostics stay in the run logs and
   this document — never on screen.
 
+# Quota enforcement (hardened 2026-12-11)
+
+`private.enforce_project_quota()` now **raises** when a user is at their
+monthly cap (free 3, starter 10, pro 30, scale 100, unlimited = no cap)
+instead of mutating the row to `refused` and returning it. The old behaviour
+let the INSERT succeed and the worker later overwrite status to `ready`,
+which is how a free-plan account ended up with 4+ shipped apps. A second
+trigger (`projects_refused_guard`) prevents an anonymous client from
+clearing `refused` on a refused row (that freed a slot for another build).
+Live probe with the affected free user's JWT claims: 4th insert rejected with
+"Monthly limit reached — 3 projects per month on Free", refused-reset
+rejected. Service-role writes still bypass by design (owner/test tooling).
+
+# Changing an existing app (versions)
+
+`projects.parent_project_id` links a rebuilt app to its previous version;
+`projects.chat_id` links every build to the thread that started it.
+"Change this app" on the detail screen opens that chat with `?source=<id>`;
+the agent receives the original scope, and the confirmed plan creates a new
+row with a combined prompt and the parent link. Each version gets its own
+release tag and APK. Edits consume monthly quota like any other build.
+
+# Rich chat replies
+
+`flutter_markdown_plus` renders completed assistant replies as selectable
+GFM (`MarkdownBody`, theme style sheet, https-only link taps). Streaming
+replies stay plain text until complete. Each reply has Copy and Try again
+(regenerate last user turn, no duplicate message) actions.
+
 # Detail-screen regression (2026-12-07)
 
 A freshly started build can briefly be absent from the detail screen while

@@ -159,7 +159,9 @@ class _StatusHero extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'YOUR APP',
+                        project.parentProjectId != null
+                            ? 'YOUR APP · UPDATED'
+                            : 'YOUR APP',
                         style: theme.textTheme.labelSmall?.copyWith(
                           letterSpacing: 1.4,
                           color: colors.onSurfaceVariant,
@@ -467,10 +469,14 @@ class _ActionBar extends StatelessWidget {
       ),
       child: SafeArea(
         top: false,
-        child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: project.refused
+            Row(
+              children: [
+                Expanded(
+                  child: project.refused
                   ? FilledButton.icon(
                       onPressed: null,
                       icon: const Icon(Icons.lock_outline_rounded),
@@ -502,11 +508,27 @@ class _ActionBar extends StatelessWidget {
                       label: const Text('All your apps'),
                     ),
             ),
-          ],
-        ),
+            if (ready)
+              TextButton.icon(
+                onPressed: () {
+                  HapticFeedback.lightImpact();
+                  final chat = project.chatId;
+                  if (chat != null && chat.isNotEmpty) {
+                    context.push('/chat/$chat?source=${project.id}');
+                  } else {
+                    context.go('/chats');
+                  }
+                },
+                icon: const Icon(Icons.edit_note_rounded, size: 18),
+                label: const Text('Change this app'),
+              ),
+            ],
+          ),
+        ],
       ),
-    );
-  }
+    ),
+  );
+ }
 }
 
 // --- Getting-ready state ----------------------------------------------------

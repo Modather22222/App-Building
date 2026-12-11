@@ -349,6 +349,8 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
       stageStarted: started,
       stageFinished: finished,
       buildInfo: row.buildInfo,
+      parentProjectId: row.parentProjectId,
+      chatId: row.chatId,
     );
   }
 
@@ -399,6 +401,7 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
     required String summary,
     String prompt = '',
     String? chatId,
+    String? parentProjectId,
   }) {
     final id = 'proj-${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}'
         '-${(_seq++).toRadixString(36)}';
@@ -420,7 +423,7 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
     final repo = ref.read(projectRepositoryProvider);
     final uid = ref.read(authProvider)?.id;
     if (repo != null && uid != null) {
-      unawaited(_persistAndDispatch(project, repo, uid, chatId));
+      unawaited(_persistAndDispatch(project, repo, uid, chatId, parentProjectId));
     } else {
       _scheduleNext(id, 0);
     }
@@ -434,6 +437,7 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
     ProjectRepository repo,
     String uid,
     String? chatId,
+    String? parentProjectId,
   ) async {
     try {
       await repo.insertProject(
@@ -444,6 +448,7 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
         summary: project.summary,
         createdAt: project.createdAt,
         chatId: chatId,
+        parentProjectId: parentProjectId,
       );
     } on ProjectLimitReached catch (e) {
       _applyError(project.id, friendlyError(e.message));

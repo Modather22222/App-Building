@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:app_building/app.dart';
@@ -18,6 +19,26 @@ import 'package:app_building/data/providers.dart';
 import 'package:app_building/features/chats/chat_screen.dart';
 import 'package:app_building/features/chats/chats_providers.dart';
 import 'package:app_building/features/projects/projects_providers.dart';
+
+class _RecordingRepo extends ProjectRepository {
+  String? parentProjectId;
+  String? chatId;
+
+  @override
+  Future<void> insertProject({
+    required String id,
+    required String userId,
+    required String name,
+    required String prompt,
+    required String summary,
+    DateTime? createdAt,
+    String? chatId,
+    String? parentProjectId,
+  }) async {
+    this.chatId = chatId;
+    this.parentProjectId = parentProjectId;
+  }
+}
 
 class _Auth extends AuthState {
   @override
@@ -43,6 +64,7 @@ class _Repo extends ProjectRepository {
     required String summary,
     DateTime? createdAt,
     String? chatId,
+    String? parentProjectId,
   }) async {}
 }
 
@@ -177,6 +199,52 @@ void main() {
       expect(note.projectId, 'p1');
       expect(note.text, contains('ready'));
       sub.close();
+    });
+
+    test('an edit builds a linked new version in the same chat', () {
+      final repo = _RecordingRepo();
+      final c = ProviderContainer(overrides: [
+        authProvider.overrideWith(_Auth.new),
+        projectRepositoryProvider.overrideWithValue(repo),
+      ]);
+      addTearDown(c.dispose);
+      c.read(projectsProvider.notifier).create(
+            name: 'Newer app',
+            summary: 's',
+            chatId: 'chat-1',
+            parentProjectId: 'proj-old',
+          );
+      expect(repo.parentProjectId, 'proj-old');
+      expect(repo.chatId, 'chat-1');
+    });
+
+    testWidgets('source project survives chat route', (tester) async {
+      final c = ProviderContainer(overrides: [
+        authProvider.overrideWith(_Auth.new),
+      ]);
+      final router = GoRouter(
+        initialLocation: '/chat/chat-1?source=proj-old',
+        routes: [
+          GoRoute(
+            path: '/chat/:id',
+            builder: (_, state) => ChatScreen(
+              threadId: state.pathParameters['id']!,
+              sourceProjectId: state.uri.queryParameters['source'],
+            ),
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: c,
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      final screen = tester.widget<ChatScreen>(find.byType(ChatScreen));
+      expect(screen.sourceProjectId, 'proj-old');
+      c.dispose();
     });
 
     testWidgets('assistant replies render as Markdown with actions',

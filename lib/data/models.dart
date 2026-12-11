@@ -144,6 +144,8 @@ class AppProject {
     Map<BuildStage, DateTime>? stageStarted,
     Map<BuildStage, DateTime>? stageFinished,
     this.buildInfo,
+    this.parentProjectId,
+    this.chatId,
   }) : stageStarted = stageStarted ?? {},
        stageFinished = stageFinished ?? {};
 
@@ -157,6 +159,8 @@ class AppProject {
   final String? error; // failure detail from the factory
   bool refused; // quota refusal recorded by the trigger (not spent budget)
   final Map<String, dynamic>? buildInfo; // {run_id, run_number, size_bytes}
+  final String? parentProjectId; // a changed/new version of an earlier app
+  final String? chatId; // chat thread that started this build
   BuildStage stage;
   bool failed;
   final Map<BuildStage, DateTime> stageStarted;
@@ -181,6 +185,8 @@ class AppProject {
     Map<String, dynamic>? buildInfo,
     Map<BuildStage, DateTime>? stageStarted,
     Map<BuildStage, DateTime>? stageFinished,
+    String? parentProjectId,
+    String? chatId,
   }) {
     return AppProject(
       id: id,
@@ -197,6 +203,8 @@ class AppProject {
       buildInfo: buildInfo ?? this.buildInfo,
       stageStarted: stageStarted ?? Map.of(this.stageStarted),
       stageFinished: stageFinished ?? Map.of(this.stageFinished),
+      parentProjectId: parentProjectId,
+      chatId: chatId,
     );
   }
 }

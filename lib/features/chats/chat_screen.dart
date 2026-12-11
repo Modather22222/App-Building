@@ -21,9 +21,13 @@ import '../projects/projects_providers.dart';
 import 'chats_providers.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
-  const ChatScreen({super.key, required this.threadId});
+  const ChatScreen({super.key, required this.threadId, this.sourceProjectId});
 
   final String threadId;
+
+  /// Set when the user tapped "Change this app": the agent gets the current
+  /// app's scope and the resulting build is linked as a new version.
+  final String? sourceProjectId;
 
   @override
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
@@ -119,8 +123,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // History for the real agent: the live app-status digest first, then
     // every visible turn (the user's question stays last).
     final statusContext = buildStatusDigest(ref.read(projectsProvider).items);
+    final source = widget.sourceProjectId == null
+        ? null
+        : ref.read(projectByIdProvider(widget.sourceProjectId!));
     final history = <AgentTurn>[
       if (statusContext.isNotEmpty) AgentTurn('user', statusContext),
+      if (source != null)
+        AgentTurn(
+          'user',
+          '[The user is changing an existing app: ${source.name}. '
+          'Its original request was: ${source.prompt}. Keep the same core '
+          'purpose and fold the requested changes into a fresh plan.]',
+        ),
       for (final m in ref.read(messagesProvider(widget.threadId)))
         if (m.id != replyId && !m.id.startsWith('welcome-'))
           AgentTurn(
@@ -171,13 +185,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         break;
       }
     }
+    final source = widget.sourceProjectId == null
+        ? null
+        : ref.read(projectByIdProvider(widget.sourceProjectId!));
+    final buildPrompt = source == null
+        ? prompt
+        : 'Starting from the existing app "${source.name}" '
+            '(original request: ${source.prompt}). Update it as follows: $prompt';
     final projectId = ref
         .read(projectsProvider.notifier)
         .create(
           name: message.planName!,
           summary: message.planSummary ?? '',
-          prompt: prompt,
+          prompt: buildPrompt,
           chatId: widget.threadId,
+          parentProjectId: source?.id,
         );
     _messages.markActionUsed(message.id);
     _messages.attachBuild(message.id, projectId);

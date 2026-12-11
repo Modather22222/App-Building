@@ -63,6 +63,8 @@ uses short, warm sentences, no em dashes, no jargon.
 - Per-reply actions: **Copy** and **Try again** (regenerate the last user
   turn without adding a duplicate message). Actions use `Wrap` so they
   reflow at 135% text scale instead of overflowing the bubble.
+- "Change this app" on a ready app opens the originating chat with the app's
+  scope; the resulting build is a linked new version (`parent_project_id`).
 
 ## Verification gates
 

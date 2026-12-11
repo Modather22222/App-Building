@@ -47,11 +47,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(path: '/chats', builder: (_, _) => const ChatsScreen()),
-              GoRoute(
-                path: '/chat/:id',
-                builder: (_, state) =>
-                    ChatScreen(threadId: state.pathParameters['id']!),
-              ),
+                GoRoute(
+                  path: '/chat/:id',
+                  builder: (_, state) => ChatScreen(
+                    threadId: state.pathParameters['id']!,
+                    sourceProjectId: state.uri.queryParameters['source'],
+                  ),
+                ),
             ],
           ),
           StatefulShellBranch(

@@ -319,6 +319,23 @@ actually reach Sentry (app-side is already live).
    server-side (temp table: boundary yields exactly the strictly-older
    pair). 30/30 tests green.
 
+### Post-audit hardening (Dec 2026)
+
+- **Chat ↔ apps bridge + no-jargon copy** (8bceb9d): linked plan messages to
+  builds, worker posts a completion note into the originating chat, agent
+  gets live status context without an edge redeploy, `friendly_copy` display
+  boundary, shimmer waiting state, retry stage-marker fix (33cb876).
+- **Quota bug fixed** (115f617): the trigger used to mutate refused rows and
+  still let the worker ship them — a free account reached 4+ builds. Now the
+  DB hard-rejects over-limit inserts, refused flags cannot be cleared by
+  clients, worker and UI refuse refused rows. Live probe against the affected
+  account rejected both the 4th insert and the refused reset.
+- **Chat richness** (743d3df): Markdown replies (`flutter_markdown_plus`),
+  Copy + Regenerate actions, safe links, 135% scale regression.
+- **App-wide UI pass** (695a9a2) + edit-an-existing-app versions (this slice):
+  `parent_project_id`, "Change this app" → original scope in chat → new
+  linked version with its own APK. 50/50 tests green.
+
 ### Phase 9 — Engineering velocity
 1. Inject `SupabaseClient` through repository constructors → repo/provider tests (the untested HIGH list)
 2. CI job that shell-checks + smoke-tests worker.sh (bash -n + synthetic classification already exists — wire into CI)
