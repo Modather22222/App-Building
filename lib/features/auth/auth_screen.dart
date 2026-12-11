@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/theme/ui.dart';
+import '../../core/utils/friendly_copy.dart';
 import '../../data/providers.dart';
 
 enum _AuthMode { signIn, signUp }
@@ -106,9 +108,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     if (m.contains('rate limit')) {
       return 'Too many attempts. Wait a minute and try again.';
     }
-    return message?.isNotEmpty == true
-        ? message!
-        : 'Sign-in failed. Try again in a moment.';
+    return friendlyError(message);
   }
 
   @override
@@ -126,30 +126,25 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
               const SizedBox(height: 24),
               Row(
                 children: [
-                  Container(
-                    width: 52,
-                    height: 52,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(14),
-                      color: colors.primaryContainer.withValues(alpha: 0.6),
-                    ),
-                    child: Icon(
-                      Icons.build_circle_rounded,
-                      color: colors.primary,
-                    ),
+                  AppIconTile(
+                    icon: Icons.auto_awesome_rounded,
+                    size: 56,
+                    iconSize: 28,
                   ),
                   const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('App Building', style: text.headlineSmall),
-                      Text(
-                        'From your idea to a real app',
-                        style: text.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('App Building', style: text.headlineSmall),
+                        Text(
+                          'From your idea to a real app',
+                          style: text.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ],
               ),

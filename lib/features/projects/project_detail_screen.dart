@@ -12,6 +12,13 @@ import '../../data/models.dart';
 import '../../data/supabase_config.dart';
 import 'projects_providers.dart';
 
+/// A calm, human status screen for one app being made.
+///
+/// Design: Crafted Utility · Stack & Card · Material 3 Expressive. Tokens come
+/// from [AppTokens] (Field palette fork). One signature move: the determinate
+/// progress ring eases forward as the app moves along, paired with a gentle
+/// haptic on the primary action. No CI-style timeline, no run metadata, no
+/// tool names — people see the state of THEIR app and what to do next.
 class ProjectDetailScreen extends ConsumerWidget {
   const ProjectDetailScreen({super.key, required this.projectId});
 
@@ -19,246 +26,218 @@ class ProjectDetailScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // Phase 8 — derived lookup: the detail screen subscribes to exactly its
-    // row instead of scanning the whole list on every rebuild.
+    // Keep-alive family: pushing this route right after a build starts never
+    // looks up against a stale list.
     final project = ref.watch(projectByIdProvider(projectId));
-    if (project == null) {
-      // A just-started build can briefly be absent from this screen while
-      // the list catches up — never flash "doesn't exist" at the user.
-      return Scaffold(
-        appBar: AppBar(title: const Text('Your app')),
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(AppTokens.gapLg),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const CircularProgressIndicator(),
-                const SizedBox(height: AppTokens.gapLg),
-                const Text(
-                  'Getting your app ready…',
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: AppTokens.gapMd),
-                TextButton(
-                  onPressed: () => context.go('/apps'),
-                  child: const Text('See all your apps'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
+    if (project == null) return const _GettingReadyScreen();
+
+    final colors = Theme.of(context).colorScheme;
 
     return Scaffold(
       appBar: AppBar(title: Text(project.name)),
-      bottomNavigationBar: _StickyBar(project: project),
-      body: ListView(
-        padding: EdgeInsets.fromLTRB(
-          AppTokens.gutter,
-          AppTokens.gapMd,
-          AppTokens.gutter,
-          AppTokens.sectionGap,
-        ),
-        children: [
-          _Header(project: project),
-          const SizedBox(height: AppTokens.gapLg),
-          _BuildTimeline(project: project),
-          const SizedBox(height: AppTokens.gapLg),
-          _BuildInfo(project: project),
-          if (project.failed && project.error != null) ...[
-            const SizedBox(height: AppTokens.gapMd),
-            _FailureCard(message: friendlyError(project.error)),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _Header extends StatelessWidget {
-  const _Header({required this.project});
-
-  final AppProject project;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          width: 56,
-          height: 56,
-          decoration: BoxDecoration(
-            color: colors.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Icon(Icons.smartphone_rounded, color: colors.primary),
-        ),
-        const SizedBox(width: AppTokens.gapMd),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(project.name, style: text.titleLarge),
-              const SizedBox(height: 2),
-              Text(
-                project.summary,
-                style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _BuildTimeline extends StatelessWidget {
-  const _BuildTimeline({required this.project});
-
-  final AppProject project;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-    final stages = BuildStage.values;
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(AppTokens.gapLg),
+      body: SafeArea(
+        top: false,
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'BUILD PIPELINE',
-              style: text.labelSmall?.copyWith(
-                letterSpacing: 1.2,
-                color: colors.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: AppTokens.gapMd),
-            for (var i = 0; i < stages.length; i++)
-              _StageRow(
-                stage: stages[i],
-                isFirst: i == 0,
-                isLast: i == stages.length - 1,
-                project: project,
-              ),
-            const SizedBox(height: AppTokens.gapMd),
-            Text(
-              project.repo != null
-                  ? 'We are putting the finishing touches on your app.'
-                  : 'Your app will be made shortly.',
-              style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _StageRow extends StatelessWidget {
-  const _StageRow({
-    required this.stage,
-    required this.isFirst,
-    required this.isLast,
-    required this.project,
-  });
-
-  final BuildStage stage;
-  final bool isFirst;
-  final bool isLast;
-  final AppProject project;
-
-  _StageState get state {
-    if (project.failed && stage == project.stage) return _StageState.failed;
-    final index = stage.index;
-    if (index < project.stageIndex) return _StageState.done;
-    if (index == project.stageIndex) return _StageState.active;
-    return _StageState.pending;
-  }
-
-  String _caption(AppProject project) {
-    switch (state) {
-      case _StageState.done:
-        final started = project.stageStarted[stage];
-        final finished = project.stageFinished[stage];
-        if (started == null || finished == null) return 'Done';
-        return 'Done \u00b7 ${fmtDuration(finished.difference(started))}';
-      case _StageState.active:
-        if (project.failed) return 'Failed here \u2014 retry below.';
-        if (stage == BuildStage.queued) {
-          return "You're in the queue \u2014 typical wait is 10\u201315 min.";
-        }
-        if (stage == BuildStage.generating) {
-          return 'Writing screens, models and state\u2026';
-        }
-        return 'Est. ${stage.eta}';
-      case _StageState.pending:
-        return 'Est. ${stage.eta}';
-      case _StageState.failed:
-        return '';
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-    final accent = AppTokens.stageColor(context, stage);
-
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Column(
-            children: [
-              _StageDot(state: state, accent: accent),
-              if (!isLast)
-                Expanded(
-                  child: Center(
-                    child: Container(
-                      width: 2,
-                      color: colors.outlineVariant.withValues(alpha: 0.6),
-                    ),
-                  ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(
+                  AppTokens.gutter,
+                  AppTokens.gapMd,
+                  AppTokens.gutter,
+                  AppTokens.sectionGap,
                 ),
-            ],
-          ),
-          const SizedBox(width: AppTokens.gapMd),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    stage.label,
-                    style: text.titleSmall?.copyWith(
-                      color: state == _StageState.pending
-                          ? colors.onSurfaceVariant
-                          : colors.onSurface,
-                    ),
-                  ),
-                  if (_caption(project).isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      _caption(project),
-                      style: text.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
+                  _StatusHero(project: project),
+                  const SizedBox(height: AppTokens.sectionGap),
+                  if (project.failed)
+                    _FallbackCard(message: friendlyError(project.error))
+                  else if (project.stage == BuildStage.ready)
+                    _ReadyCard(project: project)
+                  else
+                    const _AwayCard(),
                 ],
               ),
             ),
+            _ActionBar(project: project, colors: colors, ref: ref),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// --- Hero -------------------------------------------------------------------
+
+class _StatusHero extends StatelessWidget {
+  const _StatusHero({required this.project});
+
+  final AppProject project;
+
+  String get _headline {
+    if (project.failed) return 'Let’s give it another go';
+    return switch (project.stage) {
+      BuildStage.ready => 'Your app is ready',
+      BuildStage.building => 'Putting the finishing touches on it',
+      BuildStage.queued => 'Your turn is coming up',
+      _ => 'We’re making your app',
+    };
+  }
+
+  String get _subtitle {
+    if (project.failed) return 'Nothing is lost. You can try again below.';
+    return switch (project.stage) {
+      BuildStage.ready => 'Open it any time from your apps.',
+      BuildStage.queued => 'This part usually takes a few minutes.',
+      BuildStage.building => 'Almost there. This only takes a moment.',
+      _ => 'You can leave this screen. We’ll keep going.',
+    };
+  }
+
+  double get _progress {
+    if (project.failed) return 0.55;
+    return switch (project.stage) {
+      BuildStage.generating => 0.2,
+      BuildStage.pushing => 0.45,
+      BuildStage.queued => 0.6,
+      BuildStage.building => 0.85,
+      BuildStage.ready => 1,
+    };
+  }
+
+  IconData get _icon {
+    if (project.failed) return Icons.heart_broken_rounded;
+    if (project.stage == BuildStage.ready) return Icons.check_rounded;
+    return Icons.auto_awesome_rounded;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final accent = project.failed
+        ? AppTokens.failedColor(context)
+        : AppTokens.stageColor(context, project.stage);
+    final label = project.failed ? 'Needs another try' : project.stage.short;
+
+    return Semantics(
+      container: true,
+      label: 'Your app: $label. $_headline. $_subtitle',
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOut,
+        padding: const EdgeInsets.all(AppTokens.gapLg + 8),
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(AppTokens.radiusSheet),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.05),
+              blurRadius: 18,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _IconTile(icon: _icon, color: accent),
+                const SizedBox(width: AppTokens.gapMd),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'YOUR APP',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          letterSpacing: 1.4,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      _StatusPill(label: label, color: accent),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: AppTokens.gapSm),
+                _ProgressRing(progress: _progress, color: accent),
+              ],
+            ),
+            const SizedBox(height: AppTokens.gapLg + 4),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 250),
+              switchInCurve: Curves.easeOut,
+              child: Text(
+                _headline,
+                key: ValueKey(_headline),
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.5,
+                ),
+              ),
+            ),
+            const SizedBox(height: AppTokens.gapSm),
+            Text(
+              _subtitle,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _IconTile extends StatelessWidget {
+  const _IconTile({required this.icon, required this.color});
+
+  final IconData icon;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 56,
+      height: 56,
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Icon(icon, color: color, size: 28),
+    );
+  }
+}
+
+class _StatusPill extends StatelessWidget {
+  const _StatusPill({required this.label, required this.color});
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.circle_rounded, size: 8, color: color),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w700,
+                ),
           ),
         ],
       ),
@@ -266,17 +245,84 @@ class _StageRow extends StatelessWidget {
   }
 }
 
-enum _StageState { pending, active, done, failed }
+/// The one signature element: a determinate ring that eases to the next
+/// position when the app advances. One animation, no looping decoration.
+class _ProgressRing extends StatelessWidget {
+  const _ProgressRing({required this.progress, required this.color});
 
-class _FailureCard extends StatelessWidget {
-  const _FailureCard({required this.message});
+  final double progress;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: progress.clamp(0, 1)),
+      duration: const Duration(milliseconds: 600),
+      curve: Curves.easeOut,
+      builder: (context, value, _) => SizedBox(
+        width: 64,
+        height: 64,
+        child: CircularProgressIndicator(
+          value: value,
+          strokeWidth: 7,
+          color: color,
+          backgroundColor: color.withValues(alpha: 0.15),
+          strokeCap: StrokeCap.round,
+        ),
+      ),
+    );
+  }
+}
+
+// --- Supporting cards -------------------------------------------------------
+
+class _AwayCard extends StatelessWidget {
+  const _AwayCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return _InfoCard(
+      icon: Icons.rocket_launch_outlined,
+      tint: colors.primary,
+      title: 'You can step away',
+      body: 'We’ll keep working on your app. Find it in Apps whenever you '
+          'want to check in.',
+    );
+  }
+}
+
+class _FallbackCard extends StatelessWidget {
+  const _FallbackCard({required this.message});
 
   final String message;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    return _InfoCard(
+      icon: Icons.info_outline_rounded,
+      tint: colors.primary,
+      title: 'What happened',
+      body: message,
+      selectable: true,
+    );
+  }
+}
+
+class _ReadyCard extends StatelessWidget {
+  const _ReadyCard({required this.project});
+
+  final AppProject project;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
+    final rows = <(String, String)>[
+      ('Added', shortDate(project.createdAt)),
+      ('Your app', 'Ready to install'),
+    ];
 
     return Card(
       child: Padding(
@@ -286,23 +332,37 @@ class _FailureCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(Icons.error_outline_rounded, color: AppTokens.failedColor(context)),
-                const SizedBox(width: 10),
-                Text(
-                  'What happened',
-                  style: text.titleSmall?.copyWith(
-                    color: AppTokens.failedColor(context),
-                  ),
-                ),
+                Icon(Icons.check_circle_rounded,
+                    color: AppTokens.stageColor(context, BuildStage.ready)),
+                const SizedBox(width: AppTokens.gapSm),
+                Text('All set', style: text.titleMedium),
               ],
             ),
-            const SizedBox(height: AppTokens.gapSm),
-            SelectableText(
-              message,
-              style: text.bodySmall?.copyWith(
-                color: colors.onSurfaceVariant,
+            const SizedBox(height: AppTokens.gapMd),
+            for (final row in rows)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 90,
+                      child: Text(
+                        row.$1,
+                        style: text.labelMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        row.$2,
+                        textAlign: TextAlign.end,
+                        style: text.bodyMedium,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
           ],
         ),
       ),
@@ -310,231 +370,234 @@ class _FailureCard extends StatelessWidget {
   }
 }
 
-class _StageDot extends StatelessWidget {
-  const _StageDot({required this.state, required this.accent});
+class _InfoCard extends StatelessWidget {
+  const _InfoCard({
+    required this.icon,
+    required this.tint,
+    required this.title,
+    required this.body,
+    this.selectable = false,
+  });
 
-  final _StageState state;
-  final Color accent;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    return switch (state) {
-      _StageState.done => Icon(
-        Icons.check_circle_rounded,
-        color: AppTokens.stageColor(context, BuildStage.ready),
-        size: 24,
-        semanticLabel: 'Completed',
-      ),
-      _StageState.failed => Icon(
-        Icons.cancel_rounded,
-        color: AppTokens.failedColor(context),
-        size: 24,
-        semanticLabel: 'Failed',
-      ),
-      _StageState.active => SizedBox(
-        width: 24,
-        height: 24,
-        child: CircularProgressIndicator(strokeWidth: 2.6, color: accent),
-      ),
-      _StageState.pending => Container(
-        width: 12,
-        height: 12,
-        margin: const EdgeInsets.all(6),
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          border: Border.all(color: colors.outlineVariant, width: 2),
-        ),
-      ),
-    };
-  }
-}
-
-class _BuildInfo extends StatelessWidget {
-  const _BuildInfo({required this.project});
-
-  final AppProject project;
+  final IconData icon;
+  final Color tint;
+  final String title;
+  final String body;
+  final bool selectable;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    final info = project.buildInfo;
-    final runNo = info?['run_number'];
-    final sizeB = info?['size_bytes'];
-    final buildText = (runNo != null && sizeB != null)
-        ? '#$runNo \u00b7 ${((sizeB as num) / 1048576).toStringAsFixed(1)} MB'
-        : null;
-
-    final rows = <String, String>{
-      'Requested':
-          '${shortDate(project.createdAt)} · ${clockTime(project.createdAt)}',
-      'Status': project.failed ? 'Needs another try' : project.stage.label,
-      'Update': buildText ?? 'coming soon',
-      'Install file': project.apkUrl != null ? 'ready' : 'not yet',
-    };
-
+    final text = Theme.of(context).textTheme;
     return Card(
-      child: Column(
-        children: [
-          for (final entry in rows.entries) ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppTokens.gapLg,
-                vertical: 13,
-              ),
-              child: Row(
+      child: Padding(
+        padding: const EdgeInsets.all(AppTokens.gapLg),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, color: tint, size: 22),
+            const SizedBox(width: AppTokens.gapMd),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SizedBox(
-                    width: 96,
-                    child: Text(
-                      entry.key,
-                      style: Theme.of(context).textTheme.labelMedium
-                          ?.copyWith(color: colors.onSurfaceVariant),
-                    ),
-                  ),
-                  Expanded(
-                    child: Text(
-                      entry.value,
-                      textAlign: TextAlign.right,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 13,
+                  Text(title, style: text.titleSmall),
+                  const SizedBox(height: 6),
+                  if (selectable)
+                    SelectableText(
+                      body,
+                      style: text.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    )
+                  else
+                    Text(
+                      body,
+                      style: text.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                     ),
-                  ),
                 ],
               ),
             ),
-            if (entry.key != rows.keys.last) const Divider(height: 1),
           ],
-        ],
+        ),
       ),
     );
   }
 }
 
-class _StickyBar extends ConsumerWidget {
-  const _StickyBar({required this.project});
+// --- Thumb-zone action bar ---------------------------------------------------
+
+class _ActionBar extends StatelessWidget {
+  const _ActionBar({
+    required this.project,
+    required this.colors,
+    required this.ref,
+  });
 
   final AppProject project;
+  final ColorScheme colors;
+  final WidgetRef ref;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final colors = Theme.of(context).colorScheme;
+  Widget build(BuildContext context) {
+    final ready = project.stage == BuildStage.ready && !project.failed;
+    final hasLink = project.apkUrl != null;
 
-    final (label, onPressed) = switch (project) {
-      _ when project.failed => (
-        'Try again',
-        () => ref.read(projectsProvider.notifier).retry(project.id),
-      ),
-      _ when project.stage == BuildStage.ready => (
-        'Get the app',
-        () => _downloadApk(context, project),
-      ),
-      _ => ('${project.stage.short}\u2026', null as void Function()?),
-    };
-
-    return SafeArea(
-      top: false,
-      child: Container(
-        decoration: BoxDecoration(
-          color: colors.surface,
-          border: Border(
-            top: BorderSide(
-              color: colors.outlineVariant.withValues(alpha: 0.5),
-            ),
-          ),
+    return Container(
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(
+          top: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.5)),
         ),
-        padding: const EdgeInsets.fromLTRB(
-          AppTokens.gutter,
-          AppTokens.gapMd,
-          AppTokens.gutter,
-          AppTokens.gapMd,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+      ),
+      padding: const EdgeInsets.fromLTRB(
+        AppTokens.gutter,
+        AppTokens.gapMd,
+        AppTokens.gutter,
+        AppTokens.gapMd,
+      ),
+      child: SafeArea(
+        top: false,
+        child: Row(
           children: [
-            if (project.isActive) ...[
-              ClipRRect(
-                borderRadius: BorderRadius.circular(AppTokens.radiusPill),
-                child: LinearProgressIndicator(
-                  minHeight: 6,
-                  backgroundColor: colors.surfaceContainerHighest.withValues(
-                    alpha: 0.5,
-                  ),
-                ),
-              ),
-              const SizedBox(height: AppTokens.gapMd),
-            ],
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton(onPressed: onPressed, child: Text(label)),
-                ),
-              ],
+            Expanded(
+              child: project.failed
+                  ? FilledButton.icon(
+                      onPressed: () {
+                        HapticFeedback.mediumImpact();
+                        ref.read(projectsProvider.notifier).retry(project.id);
+                      },
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: const Text('Try again'),
+                    )
+                  : ready
+                  ? FilledButton.icon(
+                      onPressed: hasLink
+                          ? () => _getApp(context, project)
+                          : null,
+                      icon: const Icon(Icons.download_rounded),
+                      label: Text(hasLink ? 'Get your app' : 'Almost ready'),
+                    )
+                  : OutlinedButton.icon(
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        context.go('/apps');
+                      },
+                      icon: const Icon(Icons.apps_outlined),
+                      label: const Text('All your apps'),
+                    ),
             ),
           ],
         ),
       ),
     );
   }
+}
 
-  Future<void> _downloadApk(BuildContext context, AppProject project) async {
-    HapticFeedback.mediumImpact();
-    final messenger = ScaffoldMessenger.of(context);
-    final apkUrl = project.apkUrl;
-    if (apkUrl == null) {
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text('Your app is almost ready — try again in a moment.'),
+// --- Getting-ready state ----------------------------------------------------
+
+class _GettingReadyScreen extends StatelessWidget {
+  const _GettingReadyScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Your app')),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(AppTokens.gutter + 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 64,
+                height: 64,
+                decoration: BoxDecoration(
+                  color: colors.primaryContainer.withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Icon(Icons.auto_awesome_rounded,
+                    color: colors.primary, size: 30),
+              ),
+              const SizedBox(height: AppTokens.gapLg),
+              Text(
+                'Getting your app ready',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+              const SizedBox(height: AppTokens.gapSm),
+              Text(
+                'It usually shows up here in a moment.',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+              ),
+              const SizedBox(height: AppTokens.gapLg),
+              FilledButton.icon(
+                onPressed: () => context.go('/apps'),
+                icon: const Icon(Icons.apps_outlined),
+                label: const Text('See all your apps'),
+              ),
+            ],
+          ),
         ),
+      ),
+    );
+  }
+}
+
+// --- Install action ---------------------------------------------------------
+
+Future<void> _getApp(BuildContext context, AppProject project) async {
+  HapticFeedback.mediumImpact();
+  final messenger = ScaffoldMessenger.of(context);
+  final link = project.apkUrl;
+  if (link == null) {
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('Your app is almost ready. Try again in a moment.'),
+      ),
+    );
+    return;
+  }
+  // The link comes from a server row and is handed to the OS: only trusted
+  // hosts are allowed, even though the user never sees the address.
+  if (!isTrustedDownloadUrl(link)) {
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('This link is no longer valid. Try again in a moment.'),
+      ),
+    );
+    return;
+  }
+  try {
+    final launched = await launchUrl(
+      Uri.parse(link),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!launched) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not open your app. Try again.')),
       );
       return;
     }
-    // Phase 7 — the URL comes from a server row and is handed to the OS:
-    // only https GitHub release hosts may be opened.
-    if (!isTrustedDownloadUrl(apkUrl)) {
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text("This build's download link looks invalid — rebuild the app."),
-        ),
-      );
-      return;
-    }
-    try {
-      final launched = await launchUrl(
-        Uri.parse(apkUrl),
-        mode: LaunchMode.externalApplication,
-      );
-      if (!launched) {
-        messenger.showSnackBar(
-          const SnackBar(content: Text('Could not open the download link.')),
-        );
-      } else {
-        // Phase 5 — telemetry: the download tap is the funnel's last stage
-        // (earlier stages are server-derived from existing rows). Silent
-        // degrade: analytics must never disturb the action itself.
-        if (SupabaseConfig.enabled) {
-          try {
-            await SupabaseConfig.client
-                .from('funnel_events')
-                .insert({'kind': 'download', 'project_id': project.id});
-          } catch (_) {
-            // Degrade: the event is lost, not the download.
-          }
-        }
+    if (SupabaseConfig.enabled) {
+      try {
+        await SupabaseConfig.client
+            .from('funnel_events')
+            .insert({'kind': 'download', 'project_id': project.id});
+      } catch (_) {
+        // Silent degrade: telemetry never disturbs the action.
       }
-    } catch (error) {
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text('Could not open the download link. Try again shortly.'),
-        ),
-      );
     }
+  } catch (_) {
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Could not open your app. Try again.')),
+    );
   }
 }

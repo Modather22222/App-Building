@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/tokens.dart';
+import '../../core/theme/ui.dart';
 import '../../data/providers.dart';
 
 class OnboardingScreen extends ConsumerStatefulWidget {
@@ -108,18 +109,10 @@ class _ValuePage extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Container(
-            width: 96,
-            height: 96,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: colors.primaryContainer.withValues(alpha: 0.6),
-            ),
-            child: Icon(
-              Icons.build_circle_rounded,
-              size: 44,
-              color: colors.primary,
-            ),
+          AppIconTile(
+            icon: Icons.auto_awesome_rounded,
+            size: 96,
+            iconSize: 44,
           ),
           const SizedBox(height: 28),
           Text(

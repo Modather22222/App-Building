@@ -44,11 +44,11 @@ abstract final class AppTokens {
   static Color failureFor(Brightness brightness) =>
       brightness == Brightness.light ? failureLight : failureDark;
 
-  // Shape
-  static const double radiusCard = 16;
-  static const double radiusField = 14;
-  static const double radiusButton = 12;
-  static const double radiusSheet = 20;
+  // Shape — M3 Expressive: larger, friendlier corners.
+  static const double radiusCard = 20;
+  static const double radiusField = 16;
+  static const double radiusButton = 16;
+  static const double radiusSheet = 28;
   static const double radiusPill = 999;
 
   // Spacing (4/8pt grid)

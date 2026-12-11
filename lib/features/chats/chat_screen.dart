@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/theme/tokens.dart';
+import '../../core/theme/ui.dart';
 import '../../core/utils/friendly_copy.dart';
 import '../../core/utils/ids.dart';
 import '../../data/agent/agent_chat_service.dart';
@@ -465,18 +466,10 @@ class _SuggestionPane extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 24),
         child: Column(
           children: [
-            Container(
-              width: 64,
-              height: 64,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: colors.primaryContainer.withValues(alpha: 0.55),
-              ),
-              child: Icon(
-                Icons.smart_toy_outlined,
-                size: 30,
-                color: colors.primary,
-              ),
+            AppIconTile(
+              icon: Icons.smart_toy_outlined,
+              size: 72,
+              iconSize: 34,
             ),
             const SizedBox(height: AppTokens.gapLg),
             Text('Start with a prompt', style: text.titleMedium),
@@ -562,9 +555,9 @@ class _ComposerState extends State<_Composer> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
             AppTokens.gapMd,
-            10,
+            12,
             AppTokens.gapMd,
-            10,
+            12,
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,

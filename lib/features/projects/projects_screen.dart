@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/theme/tokens.dart';
+import '../../core/theme/ui.dart';
 import '../../data/models.dart';
 import '../../data/supabase_config.dart';
 import 'projects_providers.dart';
@@ -30,7 +31,15 @@ class ProjectsScreen extends ConsumerWidget {
               label: const Text('New app'),
             ),
       body: projects.isEmpty
-          ? const _EmptyProjects()
+          ? AppStateView(
+              icon: Icons.apps_outlined,
+              title: 'Your first app starts here',
+              body: 'Tell us your idea in a chat, then choose to make it. '
+                  'It will show up here while we work.',
+              actionLabel: 'Open the chat',
+              onAction: () => context.go('/chats'),
+              ghost: const _AppsGhost(),
+            )
           : Builder(
               builder: (context) {
                 final safeBottom = MediaQuery.paddingOf(context).bottom;
@@ -39,11 +48,11 @@ class ProjectsScreen extends ConsumerWidget {
                     AppTokens.gutter,
                     8,
                     AppTokens.gutter,
-                    110 + safeBottom,
+                    104 + safeBottom,
                   ),
                   itemCount:
                       projects.length + (showMoreCell ? 1 : 0),
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  separatorBuilder: (_, _) => const SizedBox(height: 12),
                   itemBuilder: (context, index) {
                     // Phase 8 — tail cell chains the next page: keyed by the
                     // loaded count so every landed page re-arms it.
@@ -204,7 +213,7 @@ class _ProjectRow extends ConsumerWidget {
         onTap: () => context.push('/project/${project.id}'),
         onLongPress: () => _openActions(context, ref),
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -233,6 +242,12 @@ class _ProjectRow extends ConsumerWidget {
                   ),
                   const SizedBox(width: AppTokens.gapMd),
                   _StatusChip(project: project),
+                  const SizedBox(width: 2),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 20,
+                    color: colors.onSurfaceVariant.withValues(alpha: 0.7),
+                  ),
                 ],
               ),
               const SizedBox(height: AppTokens.gapMd),
@@ -311,81 +326,31 @@ class _StatusChip extends StatelessWidget {
   }
 }
 
-class _EmptyProjects extends StatelessWidget {
-  const _EmptyProjects();
+/// Ghost preview of a populated app list.
+class _AppsGhost extends StatelessWidget {
+  const _AppsGhost();
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Ghost preview of a filled project card.
-            Container(
-              height: 96,
-              decoration: BoxDecoration(
-                color: colors.surfaceContainerHighest.withValues(alpha: 0.55),
-                borderRadius: BorderRadius.circular(AppTokens.radiusCard),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Container(
-              height: 96,
-              width: double.infinity,
-              alignment: Alignment.centerRight,
-              child: FractionallySizedBox(
-                widthFactor: 0.55,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: colors.primaryContainer.withValues(alpha: 0.5),
-                    borderRadius: BorderRadius.circular(AppTokens.radiusCard),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: AppTokens.sectionGap),
-            Center(
-              child: Container(
-                width: 64,
-                height: 64,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: colors.surfaceContainerHighest,
-                ),
-                child: Icon(
-                  Icons.smartphone_outlined,
-                  color: colors.primary,
-                  size: 30,
-                ),
-              ),
-            ),
-            const SizedBox(height: AppTokens.gapLg),
-            Text(
-              'No apps built yet',
-              textAlign: TextAlign.center,
-              style: text.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: AppTokens.gapSm),
-            Text(
-              'Chat with the agent and hit "Build this app" to queue your '
-              'first app.',
-              textAlign: TextAlign.center,
-              style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-            ),
-            const SizedBox(height: AppTokens.sectionGap),
-            FilledButton.icon(
-              onPressed: () => context.go('/chats'),
-              icon: const Icon(Icons.chat_bubble_outline_rounded),
-              label: const Text('Open the agent'),
-            ),
-          ],
+    return Column(
+      children: [
+        Container(
+          height: 88,
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerHighest.withValues(alpha: 0.6),
+            borderRadius: BorderRadius.circular(AppTokens.radiusCard),
+          ),
         ),
-      ),
+        const SizedBox(height: 12),
+        Container(
+          height: 88,
+          decoration: BoxDecoration(
+            color: colors.primaryContainer.withValues(alpha: 0.4),
+            borderRadius: BorderRadius.circular(AppTokens.radiusCard),
+          ),
+        ),
+      ],
     );
   }
 }
