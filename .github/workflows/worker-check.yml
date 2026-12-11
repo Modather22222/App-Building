@@ -1,0 +1,28 @@
+name: Worker shell check
+
+# Fast offline gates for the factory worker helper scripts (no secrets, no
+# network builds). Runs on every scripts/ change so a syntax error or a
+# broken retry/prune classification never reaches a live build.
+on:
+  push:
+    paths:
+      - 'scripts/**'
+      - '.github/workflows/worker-check.yml'
+  pull_request:
+    paths:
+      - 'scripts/**'
+      - '.github/workflows/worker-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+      - name: bash -n + helper smoke tests
+        run: bash scripts/test_worker_lib.sh

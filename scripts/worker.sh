@@ -13,6 +13,8 @@ set -euo pipefail
 set -o errtrace
 
 FACTORY_DIR="$(pwd)" # repo checkout root; used for templates below
+# shellcheck source=scripts/worker_lib.sh
+source "${FACTORY_DIR}/scripts/worker_lib.sh"
 
 # --- required environment ------------------------------------------------------
 : "${SUPABASE_URL:?}" "${SUPABASE_SERVICE_ROLE_KEY:?}" "${PROJECT_ID:?}"
@@ -169,14 +171,6 @@ trap 'fail "worker step failed at line $LINENO (see this run log)"' ERR
       -d "{\"updated_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" > /dev/null 2>&1 || true
   done ) &
 
-jitter() { # jitter <seconds> → ±20% — parallel workers desynchronize their
-           # retry ladders instead of sleeping in lockstep and re-tripping
-           # GitHub's secondary rate limiter in unison (Phase 8). srand(seed)
-           # is POSIX awk; the per-process seed varies across runners.
-  awk -v s="$1" -v seed="$((RANDOM * $$ % 100000))" \
-    'BEGIN { srand(seed); printf "%d", s * (0.8 + rand() * 0.4) }'
-}
-
 with_retry() { # with_retry <label> <cmd...> — bursty POST endpoints trip GitHub's
                # secondary rate limits; backoff 15/30/60/120/240, ±20% jittered.
   local label="$1"; shift
@@ -199,8 +193,7 @@ with_retry() { # with_retry <label> <cmd...> — bursty POST endpoints trip GitH
     # can never succeed (dead ref, revoked/under-scoped PAT, vanished repo)
     # wastes runner minutes and buries the cause. Structural errors return
     # immediately; everything else (rate limits, network) keeps the ladder.
-    if tail -c 4000 "$log" 2>/dev/null | grep -qiE \
-      "couldn.?t find remote ref|repository not found|authentication failed|bad credentials|terminal prompts disabled|refusing to allow .*token to create or update workflow|permission to .* denied|resource not accessible"; then
+    if is_permanent_failure "$log"; then
       echo "::error::${label}: permanent failure — not retryable:"
       tail -n 5 "$log" 2>/dev/null || true
       rm -f "$log"
@@ -509,16 +502,7 @@ PRUNE_AFTER=$(jq -r '.[] | select(.key == "prune_after_days") | .value // "14"' 
     -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" 2>/dev/null)" 2>/dev/null || true)
 if [[ "$PRUNE_AFTER" != "none" ]]; then
   [[ "$PRUNE_AFTER" =~ ^[0-9]+$ ]] || PRUNE_AFTER=14
-  PRUNE_EPOCH=$(( $(date -u +%s) - PRUNE_AFTER * 86400 ))
-  for app_dir in "${MONO}"/apps/*; do
-    [[ -d "$app_dir" ]] || continue
-    APP_REL="${app_dir#"${MONO}/"}"
-    LAST_TS=$(git -C "$MONO" log -1 --format=%ct -- "$APP_REL" 2>/dev/null || echo "")
-    if [[ "$LAST_TS" =~ ^[0-9]+$ && "$LAST_TS" -lt "$PRUNE_EPOCH" ]]; then
-      rm -rf "$app_dir"
-      echo "pruned shipped app sources: ${APP_REL} (untouched for ${PRUNE_AFTER}d)"
-    fi
-  done
+  prune_old_apps "$MONO" "$PRUNE_AFTER"
 fi
 
 # Push races under parallel workers → see mono_push above.
