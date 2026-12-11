@@ -181,6 +181,66 @@ void main() {
       expect(container.read(projectsProvider).items.length, 65);
     });
 
+    test('retry holds clean stages across a stale server poll', () async {
+      final at = DateTime.now().subtract(const Duration(hours: 2)).toUtc().toIso8601String();
+      final stale = ProjectRow(
+        id: 'old-app',
+        name: 'Old app',
+        prompt: '',
+        summary: '',
+        status: 'failed',
+        stageTimes: {
+          'generating': at,
+          'generating_done': at,
+          'pushing': at,
+          'pushing_done': at,
+        },
+        createdAt: DateTime.parse(at),
+        updatedAt: DateTime.parse(at),
+      );
+      final repo = _StaleRepo(stale);
+      final c = ProviderContainer(overrides: [
+        authProvider.overrideWith(() => _AuthStub(_session)),
+        projectRepositoryProvider.overrideWithValue(repo),
+      ]);
+      addTearDown(c.dispose);
+      c.read(projectsProvider);
+      await settle(30);
+      final before = c.read(projectsProvider).items.first;
+      expect(before.failed, isTrue);
+      expect(before.stageFinished, isNotEmpty,
+          reason: 'the old server row still has completed step markers');
+
+      c.read(projectsProvider.notifier).retry('old-app');
+      var after = c.read(projectsProvider).items.first;
+      expect(after.stage, BuildStage.generating);
+      expect(after.stageFinished, isEmpty);
+
+      // Server still serves the old snapshot: the poll must NOT resurrect
+      // generating/pushing as "done" while the retry is in flight.
+      c.read(projectsProvider.notifier).debugPollTick();
+      await settle(30);
+      after = c.read(projectsProvider).items.first;
+      expect(after.stage, BuildStage.generating);
+      expect(after.stageFinished, isEmpty,
+          reason: 'stale done markers must not flash after a retry');
+
+      // Once the server actually reports generating, the row is reabsorbed.
+      repo.row = ProjectRow(
+        id: 'old-app',
+        name: 'Old app',
+        prompt: '',
+        summary: '',
+        status: 'generating',
+        stageTimes: {'generating': at},
+        createdAt: DateTime.parse(at),
+        updatedAt: DateTime.parse(at),
+      );
+      c.read(projectsProvider.notifier).debugPollTick();
+      await settle(30);
+      expect(c.read(projectsProvider).items.first.failed, isFalse);
+    });
+
     test('a failed page keeps the loaded list and reports retryable', () async {
       final page1 = _projectRows(40, DateTime.now(), 'p1');
       final repo = _FakeProjectRepo([page1]);
@@ -333,6 +393,19 @@ class _FakeProjectRepo extends ProjectRepository {
     }
     return pages.isEmpty ? <ProjectRow>[] : pages.removeAt(0);
   }
+}
+
+class _StaleRepo extends ProjectRepository {
+  _StaleRepo(this.row);
+  ProjectRow row;
+
+  @override
+  Future<List<ProjectRow>> listProjects(
+    String userId, {
+    int limit = 40,
+    PageCursor? olderThan,
+  }) async =>
+      [row];
 }
 
 class _FakeChatRepo extends ChatRepository {

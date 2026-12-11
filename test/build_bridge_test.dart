@@ -216,8 +216,29 @@ void main() {
       router.push('/project/$id');
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('Getting your app ready…'), findsNothing);
+      expect(find.text('Getting your app ready'), findsNothing);
       expect(find.text('Tip App'), findsWidgets);
+      c.dispose();
+    });
+    testWidgets('missing project shows a shimmer, not a dead-end', (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{'onboarded': true});
+      final prefs = await SharedPreferences.getInstance();
+      final c = ProviderContainer(overrides: [
+        sharedPrefsProvider.overrideWithValue(prefs),
+        authProvider.overrideWith(_Auth.new),
+        projectRepositoryProvider.overrideWithValue(_Repo()),
+      ]);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: c,
+          child: const AppBuildingApp(),
+        ),
+      );
+      final router = c.read(appRouterProvider);
+      router.go('/project/not-created-yet');
+      await tester.pump();
+      expect(find.text('Getting your app ready'), findsOneWidget);
+      expect(find.text('This app no longer exists.'), findsNothing);
       c.dispose();
     });
   });

@@ -83,6 +83,12 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
   // [_server] (+ optimistic local rows), so page refreshes merge instead of
   // clobbering earlier pages.
   final Map<String, AppProject> _server = <String, AppProject>{};
+
+  /// A retry resets stages locally while the server catches up. Keeping the
+  /// id here stops the 12 s poll from re-absorbing the old server copy (with
+  /// its stale "done" markers) and flashing completed steps before the real
+  /// reset lands. Cleared when the server reports generating again.
+  final Set<String> _pendingRetryIds = <String>{};
   bool _loadingMore = false;
   bool _allLoaded = false;
 
@@ -123,6 +129,7 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
       _bootstrappedFor = userId;
       _tombstones.clear();
       _server.clear();
+      _pendingRetryIds.clear();
       _allLoaded = false;
       _loadingMore = false;
       _poll?.cancel();
@@ -252,6 +259,12 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
 
   void _absorbRows(List<ProjectRow> rows) {
     for (final row in rows) {
+      if (_pendingRetryIds.contains(row.id) && row.status != 'generating') {
+        // Stale pre-reset snapshot — keep our locally reset copy instead of
+        // briefly showing old completed steps again.
+        continue;
+      }
+      _pendingRetryIds.remove(row.id);
       _server[row.id] = _fromRow(row);
     }
   }
@@ -363,14 +376,20 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
     }
   }
 
+  void _syncServer(List<AppProject> changed) {
+    for (final p in changed) {
+      if (_server.containsKey(p.id)) _server[p.id] = p;
+    }
+  }
+
   void _applyError(String id, String message) {
     if (!_isReal) return;
-    state = state.copyWith(
-      items: [
-        for (final p in state.items)
-          p.id == id ? p.copyWith(error: message) : p,
-      ],
-    );
+    final updated = [
+      for (final p in state.items)
+        p.id == id ? p.copyWith(error: message) : p,
+    ];
+    _syncServer(updated);
+    state = state.copyWith(items: updated);
   }
 
   // --- shared entry points -------------------------------------------------
@@ -450,28 +469,30 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
   }
 
   void _markFailed(String id) {
-    state = state.copyWith(
-      items: [
-        for (final p in state.items) p.id == id ? p.copyWith(failed: true) : p,
-      ],
-    );
+    final updated = [
+      for (final p in state.items) p.id == id ? p.copyWith(failed: true) : p,
+    ];
+    _syncServer(updated);
+    state = state.copyWith(items: updated);
   }
 
   void retry(String id) {
     final current = _byId(id);
     if (current == null || !current.failed) return;
     final now = DateTime.now();
+    final reset = current.copyWith(
+      stage: BuildStage.generating,
+      failed: false,
+      stageStarted: {BuildStage.generating: now},
+      stageFinished: {},
+    );
+    // Hold the local reset across server polls until the row really says
+    // generating (see [_pendingRetryIds]) — no stale completed steps flash.
+    _pendingRetryIds.add(id);
+    if (_server.containsKey(id)) _server[id] = reset;
     state = state.copyWith(
       items: [
-        for (final p in state.items)
-          p.id == id
-              ? p.copyWith(
-                  stage: BuildStage.generating,
-                  failed: false,
-                  stageStarted: {BuildStage.generating: now},
-                  stageFinished: {},
-                )
-              : p,
+        for (final p in state.items) p.id == id ? reset : p,
       ],
     );
     final repo = ref.read(projectRepositoryProvider);
@@ -531,9 +552,11 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
     final updated =
         current.copyWith(failed: true)
           ..stageFinished[current.stage] = DateTime.now();
-    state = state.copyWith(
-      items: [for (final p in state.items) p.id == id ? updated : p],
-    );
+    final items = [
+      for (final p in state.items) p.id == id ? updated : p,
+    ];
+    _syncServer(items);
+    state = state.copyWith(items: items);
     HapticFeedback.mediumImpact();
   }
 
@@ -543,6 +566,7 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
     // 12 s poll must not resurrect the row mid-session.
     _tombstones.add(id);
     _server.remove(id); // Phase 8 — also excised from the server cache
+    _pendingRetryIds.remove(id);
     state = state.copyWith(
       items: [...state.items]..removeWhere((p) => p.id == id),
     );
