@@ -222,7 +222,7 @@ with_retry() { # with_retry <label> <cmd...> — bursty POST endpoints trip GitH
 # like "row vanished" (silent exit 0, green run, stuck row). Transport errors
 # now fail the run honestly; only a genuine empty result means deleted.
 ROW_HTTP=$(curl -sS -m 20 -o /tmp/row.json -w '%{http_code}' \
-  "${SUPABASE_URL}/rest/v1/projects?id=eq.${PROJECT_ID}&select=id,name,prompt,summary,status,chat_id" \
+  "${SUPABASE_URL}/rest/v1/projects?id=eq.${PROJECT_ID}&select=id,name,prompt,summary,status,refused,chat_id" \
   -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
   -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}") || ROW_HTTP="000"
 if [[ "$ROW_HTTP" != "200" ]]; then
@@ -238,6 +238,13 @@ fi
 APP_NAME=$(jq -r '.name' <<< "$ROW")
 USER_PROMPT=$(jq -r '.prompt' <<< "$ROW")
 PLAN_SUMMARY=$(jq -r '.summary' <<< "$ROW")
+REFUSED=$(jq -r '.refused // false' <<< "$ROW")
+# Quota guard at the last line of defense: a refused row is a recorded
+# policy refusal, never a build. Older clients / stale dispatches must not
+# manufacture free builds past the monthly cap.
+if [[ "$REFUSED" == "true" ]]; then
+  fail "You've reached this month's app limit. Come back next month."
+fi
 # Phase 8 bridge — the chat this build came from. Best-effort completion note
 # below is written back here so the agent sees it in the thread's history.
 CHAT_ID=$(jq -r '.chat_id // empty' <<< "$ROW")

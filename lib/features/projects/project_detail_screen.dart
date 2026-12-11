@@ -75,6 +75,7 @@ class _StatusHero extends StatelessWidget {
   final AppProject project;
 
   String get _headline {
+    if (project.refused) return 'You’ve reached this month’s limit';
     if (project.failed) return 'Let’s give it another go';
     return switch (project.stage) {
       BuildStage.ready => 'Your app is ready',
@@ -85,6 +86,9 @@ class _StatusHero extends StatelessWidget {
   }
 
   String get _subtitle {
+    if (project.refused) {
+      return 'Your plan allows a few apps each month. Come back next month.';
+    }
     if (project.failed) return 'Nothing is lost. You can try again below.';
     return switch (project.stage) {
       BuildStage.ready => 'Open it any time from your apps.',
@@ -118,7 +122,11 @@ class _StatusHero extends StatelessWidget {
     final accent = project.failed
         ? AppTokens.failedColor(context)
         : AppTokens.stageColor(context, project.stage);
-    final label = project.failed ? 'Needs another try' : project.stage.short;
+    final label = project.refused
+        ? 'Limit reached'
+        : project.failed
+        ? 'Needs another try'
+        : project.stage.short;
 
     return Semantics(
       container: true,
@@ -462,7 +470,13 @@ class _ActionBar extends StatelessWidget {
         child: Row(
           children: [
             Expanded(
-              child: project.failed
+              child: project.refused
+                  ? FilledButton.icon(
+                      onPressed: null,
+                      icon: const Icon(Icons.lock_outline_rounded),
+                      label: const Text('Limit reached'),
+                    )
+                  : project.failed
                   ? FilledButton.icon(
                       onPressed: () {
                         HapticFeedback.mediumImpact();

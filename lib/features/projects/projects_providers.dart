@@ -479,6 +479,13 @@ class ProjectsState extends Notifier<PagedList<AppProject>> {
   void retry(String id) {
     final current = _byId(id);
     if (current == null || !current.failed) return;
+    if (current.refused) {
+      _applyError(
+        id,
+        "You've reached this month's app limit. Try again next month.",
+      );
+      return;
+    }
     final now = DateTime.now();
     final reset = current.copyWith(
       stage: BuildStage.generating,

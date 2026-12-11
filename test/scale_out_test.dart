@@ -241,6 +241,36 @@ void main() {
       expect(c.read(projectsProvider).items.first.failed, isFalse);
     });
 
+    test('a refused project cannot be retried past the monthly cap', () async {
+      final at = DateTime.now().toUtc().toIso8601String();
+      final c = ProviderContainer(overrides: [
+        authProvider.overrideWith(() => _AuthStub(_session)),
+        projectRepositoryProvider.overrideWithValue(
+          _StaleRepo(
+            ProjectRow(
+              id: 'refused-app',
+              name: 'Refused',
+              prompt: '',
+              summary: '',
+              status: 'failed',
+              refused: true,
+              error: 'Monthly limit reached',
+              stageTimes: const {},
+              createdAt: DateTime.parse(at),
+              updatedAt: DateTime.parse(at),
+            ),
+          ),
+        ),
+      ]);
+      addTearDown(c.dispose);
+      c.read(projectsProvider);
+      await settle(30);
+      c.read(projectsProvider.notifier).retry('refused-app');
+      final state = c.read(projectsProvider).items.first;
+      expect(state.failed, isTrue, reason: 'a refused app stays refused');
+      expect(state.error, contains('limit'));
+    });
+
     test('a failed page keeps the loaded list and reports retryable', () async {
       final page1 = _projectRows(40, DateTime.now(), 'p1');
       final repo = _FakeProjectRepo([page1]);
