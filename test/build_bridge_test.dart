@@ -1,6 +1,8 @@
 // Phase 8 chat<->apps bridge gates: a fresh build is visible on its detail
 // screen immediately, the agent gets live status context, and user-facing
 // copy never leaks implementation detail.
+import 'package:flutter/material.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,6 +15,7 @@ import 'package:app_building/data/chat_repository.dart';
 import 'package:app_building/data/models.dart';
 import 'package:app_building/data/project_repository.dart';
 import 'package:app_building/data/providers.dart';
+import 'package:app_building/features/chats/chat_screen.dart';
 import 'package:app_building/features/chats/chats_providers.dart';
 import 'package:app_building/features/projects/projects_providers.dart';
 
@@ -174,6 +177,35 @@ void main() {
       expect(note.projectId, 'p1');
       expect(note.text, contains('ready'));
       sub.close();
+    });
+
+    testWidgets('assistant replies render as Markdown with actions',
+        (tester) async {
+      final store = _ChatStore()
+        ..rows = [
+          MessageRow(
+            id: 'md-1',
+            role: 'assistant',
+            content: '**Bold idea** and `a hint`',
+            createdAt: DateTime(2026, 12, 11),
+          ),
+        ];
+      final c = ProviderContainer(overrides: [
+        authProvider.overrideWith(_Auth.new),
+        chatRepositoryProvider.overrideWithValue(store),
+      ]);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: c,
+          child: const MaterialApp(home: ChatScreen(threadId: 'chat-md')),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byType(MarkdownBody), findsWidgets);
+      expect(find.text('Copy'), findsWidgets);
+      expect(find.text('Try again'), findsWidgets);
+      c.dispose();
     });
 
     test('project visible via derived provider immediately after create', () {

@@ -54,6 +54,16 @@ or URLs. `lib/core/utils/friendly_copy.dart` is the display boundary:
 `friendlyAgentText` quietly scrubs streamed agent replies. New visible copy
 uses short, warm sentences, no em dashes, no jargon.
 
+## Chat surface (enhanced 2026-12-11)
+
+- Assistant replies render as selectable Markdown via
+  `flutter_markdown_plus` (`MarkdownBody`, GFM, style sheet from theme).
+  Streaming replies stay plain text until complete so partial syntax does
+  not flicker. Links are only opened for `https` URLs with a real host.
+- Per-reply actions: **Copy** and **Try again** (regenerate the last user
+  turn without adding a duplicate message). Actions use `Wrap` so they
+  reflow at 135% text scale instead of overflowing the bubble.
+
 ## Verification gates
 
 - `flutter test`: 44 tests, including `contrast_test` (WCAG AA status inks)

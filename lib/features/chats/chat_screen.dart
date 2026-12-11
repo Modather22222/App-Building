@@ -4,7 +4,9 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/theme/tokens.dart';
 import '../../core/theme/ui.dart';
@@ -80,7 +82,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       ),
     );
     HapticFeedback.selectionClick();
+    _requestReply(text);
+  }
 
+  /// Re-asks the last user turn without adding another message — useful when
+  /// a reply is cut short or the user wants another take.
+  void _regenerate() {
+    ChatMessage? lastUser;
+    for (final m in ref.read(messagesProvider(widget.threadId))) {
+      if (m.role == ChatRole.user) lastUser = m;
+    }
+    if (lastUser == null) return;
+    HapticFeedback.selectionClick();
+    _requestReply(lastUser.text);
+  }
+
+  void _requestReply(String prompt) {
     // Finish a previous in-flight reply so bubbles never keep blinking.
     if (_streamingReplyId != null) {
       _messages.finishStreaming(_streamingReplyId!);
@@ -114,7 +131,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
     final stream = SupabaseConfig.enabled
         ? AgentChatService.reply(history: history)
-        : MockChatService.reply(text);
+        : MockChatService.reply(prompt);
 
     _sub = stream.listen(
       (chunk) {
@@ -190,7 +207,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       _send();
                     },
                   )
-                : _MessageList(messages: messages, onStartBuild: _startBuild),
+                : _MessageList(
+                    messages: messages,
+                    onStartBuild: _startBuild,
+                    onRegenerate: _regenerate,
+                  ),
           ),
           _Composer(
             controller: _controller,
@@ -204,10 +225,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 }
 
 class _MessageList extends StatelessWidget {
-  const _MessageList({required this.messages, required this.onStartBuild});
+  const _MessageList({
+    required this.messages,
+    required this.onStartBuild,
+    required this.onRegenerate,
+  });
 
   final List<ChatMessage> messages;
   final void Function(ChatMessage) onStartBuild;
+  final VoidCallback onRegenerate;
 
   @override
   Widget build(BuildContext context) {
@@ -226,6 +252,7 @@ class _MessageList extends StatelessWidget {
           key: ValueKey('msg-${message.id}'),
           message: message,
           onStartBuild: () => onStartBuild(message),
+          onRegenerate: onRegenerate,
         );
       },
     );
@@ -233,10 +260,16 @@ class _MessageList extends StatelessWidget {
 }
 
 class _MessageBubble extends StatelessWidget {
-  const _MessageBubble({super.key, required this.message, required this.onStartBuild});
+  const _MessageBubble({
+    super.key,
+    required this.message,
+    required this.onStartBuild,
+    required this.onRegenerate,
+  });
 
   final ChatMessage message;
   final VoidCallback onStartBuild;
+  final VoidCallback onRegenerate;
 
   @override
   Widget build(BuildContext context) {
@@ -272,6 +305,28 @@ class _MessageBubble extends StatelessWidget {
         children: [
           if (message.text.isEmpty && message.isStreaming)
             const _TypingDots()
+          else if (!isUser &&
+              !message.isStreaming &&
+              message.text.trim().isNotEmpty)
+            MarkdownBody(
+              data: message.text,
+              selectable: true,
+              onTapLink: (_, href, _) => _openLink(href),
+              styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context))
+                  .copyWith(
+                    p: text.bodyMedium?.copyWith(color: colors.onSurface),
+                    strong: text.bodyMedium?.copyWith(
+                      color: colors.onSurface,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    em: text.bodyMedium?.copyWith(color: colors.onSurface),
+                    code: text.bodySmall?.copyWith(
+                      color: colors.onSurface,
+                      fontFamily: 'monospace',
+                    ),
+                    a: text.bodyMedium?.copyWith(color: colors.primary),
+                  ),
+            )
           else
             SelectableText(
               message.text,
@@ -279,6 +334,35 @@ class _MessageBubble extends StatelessWidget {
                 color: isUser ? colors.onPrimary : colors.onSurface,
               ),
             ),
+          if (!isUser &&
+              !message.isStreaming &&
+              message.text.trim().isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 2,
+              runSpacing: 2,
+              children: [
+                _BubbleAction(
+                  icon: Icons.copy_outlined,
+                  label: 'Copy',
+                  onPressed: () async {
+                    HapticFeedback.selectionClick();
+                    await Clipboard.setData(ClipboardData(text: message.text));
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Copied'), duration: Duration(seconds: 1)),
+                      );
+                    }
+                  },
+                ),
+                _BubbleAction(
+                  icon: Icons.refresh_rounded,
+                  label: 'Try again',
+                  onPressed: onRegenerate,
+                ),
+              ],
+            ),
+          ],
           if (!isUser && message.projectId != null) ...[
             const SizedBox(height: AppTokens.gapMd),
             OutlinedButton.icon(
@@ -379,6 +463,48 @@ class _SendButtonState extends State<_SendButton> {
         ),
       ),
     );
+  }
+}
+
+class _BubbleAction extends StatelessWidget {
+  const _BubbleAction({
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon, size: 15),
+      label: Text(label, style: const TextStyle(fontSize: 12)),
+      style: TextButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        minimumSize: const Size(56, 40),
+        tapTargetSize: MaterialTapTargetSize.padded,
+      ),
+    );
+  }
+}
+
+/// Markdown links are never followed blindly: https only, no local hosts.
+Future<void> _openLink(String? href) async {
+  if (href == null) return;
+  final uri = Uri.tryParse(href);
+  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return;
+  if (uri.host == 'localhost' ||
+      RegExp(r'^\d{1,3}(\.\d{1,3}){3}$').hasMatch(uri.host)) {
+    return;
+  }
+  try {
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  } catch (_) {
+    // A dead link never breaks the chat.
   }
 }
 
