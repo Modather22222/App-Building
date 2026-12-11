@@ -40,6 +40,7 @@ dependencies:
   sentry_flutter: ^10.2.0
   flutter_markdown_plus: ^1.1.0
   go_router_builder: ^4.5.4
+  package_info_plus: ^10.2.2
 
 dev_dependencies:
   flutter_test:

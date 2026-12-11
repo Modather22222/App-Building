@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -23,6 +24,13 @@ class OnboardingState extends Notifier<bool> {
     state = true;
   }
 }
+
+/// Version shown in About. Falls back to the pubspec constant on platforms
+/// where the plugin is unavailable (e.g. unit tests).
+final appVersionProvider = FutureProvider<String>((ref) async {
+  final info = await PackageInfo.fromPlatform();
+  return 'v${info.version}';
+});
 
 final onboardingProvider = NotifierProvider<OnboardingState, bool>(
   OnboardingState.new,

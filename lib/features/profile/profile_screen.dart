@@ -19,6 +19,7 @@ class ProfileScreen extends ConsumerWidget {
     final colors = Theme.of(context).colorScheme;
 
     final name = session?.name ?? 'Guest dev';
+    final version = ref.watch(appVersionProvider).value ?? 'v1.0.0';
 
     return Scaffold(
       appBar: AppBar(title: const Text('Profile')),
@@ -98,7 +99,7 @@ class ProfileScreen extends ConsumerWidget {
                   leading: const Icon(Icons.info_outline_rounded),
                   title: const Text('About'),
                   trailing: Text(
-                    'v1.0.0',
+                    version,
                     style: TextStyle(
                       color: colors.onSurfaceVariant,
                       fontSize: 14,
@@ -107,8 +108,8 @@ class ProfileScreen extends ConsumerWidget {
                   ),
                   onTap: () {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('App Building \u00b7 MVP build 1.0.0'),
+                      SnackBar(
+                        content: Text('App Building · build $version'),
                       ),
                     );
                   },
